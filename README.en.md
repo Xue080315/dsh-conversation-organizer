@@ -193,7 +193,7 @@ cd dsh-conversation-organizer
 
 ## License
 
-[PolyForm Noncommercial License 1.0.0](LICENSE) — free for personal, educational, and public-interest **non-commercial** use; **commercial use is prohibited**. See [LICENSE](LICENSE).
+[PolyForm Noncommercial License 1.0.0](LICENSE) — free for personal, educational, and public-interest **non-commercial** use; **commercial use is prohibited**. See [LICENSE](LICENSE). Copyright notice: [NOTICE](NOTICE).
 
 ## Credits
 

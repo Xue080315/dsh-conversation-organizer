@@ -195,7 +195,7 @@ cd dsh-conversation-organizer
 
 ## 📄 许可证
 
-[PolyForm Noncommercial License 1.0.0](LICENSE) —— 免费用于个人、学习、公益等**非商业**用途；**禁止商用**。详见 [LICENSE](LICENSE)。
+[PolyForm Noncommercial License 1.0.0](LICENSE) —— 免费用于个人、学习、公益等**非商业**用途；**禁止商用**。详见 [LICENSE](LICENSE)。版权声明见 [NOTICE](NOTICE)。
 
 ## 🙏 致谢
 
