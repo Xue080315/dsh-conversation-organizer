@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36">
+  <path d="M8.5 9.5h4.8a2.5 2.5 0 0 1 2.05 1.03l1.44 1.97h10.71a2.5 2.5 0 0 1 2.5 2.5V24a2.5 2.5 0 0 1-2.5 2.5h-19A2.5 2.5 0 0 1 6 24V12a2.5 2.5 0 0 1 2.5-2.5z" fill="#5B8DEF"/>
+  <path d="M6 15.5V24a2.5 2.5 0 0 0 2.5 2.5h19A2.5 2.5 0 0 0 30 24v-8.5H6z" fill="#4C7BE0"/>
+  <rect x="9" y="18.5" width="5" height="5" rx="1.25" fill="#F2B24B"/>
+  <rect x="15" y="18.5" width="5" height="5" rx="1.25" fill="#4FBF8F"/>
+  <rect x="21" y="18.5" width="5" height="5" rx="1.25" fill="#E0665C"/>
+</svg>

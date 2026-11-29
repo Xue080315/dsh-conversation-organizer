@@ -1,0 +1,31 @@
+{
+  "name": "dsh-conversation-organizer",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "为每个对话自动创建工作区专属文件夹，按功能分类整理对话中新建的文件 · Per-conversation workspace folders with automatic functional file organization",
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "plugin",
+    "workspace",
+    "organizer",
+    "file-management",
+    "对话整理",
+    "文件分类"
+  ],
+  "author": "Xue080315 <qmzzrmdjhwslxsc2n0.5dgrlxskun@outlook.com>",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Xue080315/dsh-conversation-organizer.git"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": ["index.js", "cordis.patch.yml", "locale/*.json", "README.md", "LICENSE", "CHANGELOG.md", "icon.svg"],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" }
+  }
+}

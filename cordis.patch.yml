@@ -1,0 +1,19 @@
+- insert:
+    - id: conversation-organizer
+      name: 'dsh-conversation-organizer'
+      config:
+        rootDir: 对话
+        archiveDir: 对话归档
+        autoCollect: true
+        autoOrganize: true
+        autoRename: true
+        collectGraceMs: 5000
+        categories:
+          代码: [js, ts, tsx, jsx, mjs, cjs, py, java, c, cpp, h, hpp, cs, go, rs, rb, php, sh, ps1, bat, cmd, sql, html, css, scss, less, vue, svelte, json, yaml, yml, toml, xml, kt, swift, dart, scala, lua, r, pl, ex, exs, tf, sol, gradle, ipynb]
+          文档: [md, txt, doc, docx, pdf, rtf, odt, log, rst, tex, epub, mobi]
+          图片: [png, jpg, jpeg, gif, webp, svg, bmp, ico, tiff, psd, ai]
+          数据: [csv, xlsx, xls, db, sqlite, jsonl, parquet, dta, sav]
+          演示: [pptx, ppt, key, odp]
+          压缩包: [zip, rar, 7z, tar, gz, bz2, xz, tgz]
+          音视频: [mp3, wav, flac, aac, ogg, m4a, mp4, mkv, avi, mov, wmv, flv, webm]
+          字体: [ttf, otf, woff, woff2]
