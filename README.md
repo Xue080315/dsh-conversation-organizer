@@ -1,4 +1,4 @@
-﻿<div align="center">
+<div align="center">
 
 <img src="icon.svg" width="72" alt="logo" />
 
@@ -13,10 +13,27 @@
 [![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-c0392b)](LICENSE)
 [![No network](https://img.shields.io/badge/network-none-8e44ad)](#数据安全)
 [![Never deletes](https://img.shields.io/badge/data-move%20only%2C%20never%20delete-16a085)](#数据安全)
+[![English](https://img.shields.io/badge/📖_English_README-README.en.md-2b7de9)](README.en.md)
 
 </div>
 
-**English** — A DeepSeek Harness (DSH) host plugin that gives every conversation its own dedicated folder in the workspace. Files created during a conversation are automatically collected into that folder and sorted into functional subfolders (code / docs / images / data / slides / archives / media / fonts / misc). The folder follows the conversation title, follows DSH archiving (moves between `对话/` and `对话归档/`), and can be renamed on demand via a tool. Safety-first design: **moves never overwrite and never delete, and every move is journaled** — non-commercial use only (PolyForm Noncommercial 1.0.0).
+**English** — A DeepSeek Harness (DSH) host plugin that gives every conversation its own dedicated folder in the workspace. Files created during a conversation are automatically collected into that folder and sorted into functional subfolders (code / docs / images / data / slides / archives / media / fonts / misc). The folder follows the conversation title, follows DSH archiving (moves between `对话/` and `对话归档/`), and can be renamed on demand via a tool. Safety-first design: **moves never overwrite and never delete, and every move is journaled** — non-commercial use only (PolyForm Noncommercial 1.0.0). For the full English documentation, see **[README.en.md](README.en.md)**.
+
+---
+
+## 📑 目录
+
+- [功能特性](#-功能特性)
+- [效果示例](#-效果示例)
+- [快速上手](#-快速上手)
+- [提供的工具](#-提供的工具)
+- [安装](#-安装)
+- [配置](#️-配置)
+- [数据安全](#-数据安全)
+- [工作原理](#-工作原理简版)
+- [常见问题](#-常见问题)
+- [开发](#-开发)
+- [许可证](#-许可证)
 
 ---
 
@@ -51,6 +68,12 @@
     └── 对话文件整理说明-11-21/
         └── ...
 ```
+
+## 🚀 快速上手
+
+1. 安装插件（见下方[安装](#-安装)）
+2. 新开一个对话——文件夹自动创建，无需任何操作
+3. 正常创建文件即可：每个回合结束自动收纳+分类，位置变化会以通知告知
 
 ## 🛠 提供的工具
 

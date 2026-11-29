@@ -1,0 +1,201 @@
+<div align="center">
+
+<img src="icon.svg" width="72" alt="logo" />
+
+# dsh-conversation-organizer
+
+**A DeepSeek Harness host plugin for conversation workspace organization**
+
+One folder per conversation · automatic file categorization · archive-aware · rename anytime · safety-first journaling
+
+[中文说明](README.md) · [English](#english)
+
+[![DSH Plugin](https://img.shields.io/badge/DSH-Host%20Plugin-4d6bfe)](https://github.com/deepseek-ai)
+[![Version](https://img.shields.io/badge/version-1.0.0-2ea44f)](package.json)
+[![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-c0392b)](LICENSE)
+[![No network](https://img.shields.io/badge/network-none-8e44ad)](#data-safety)
+[![Never deletes](https://img.shields.io/badge/data-move%20only%2C%20never%20delete-16a085)](#data-safety)
+
+</div>
+
+<a name="english"></a>
+
+A DeepSeek Harness (DSH) host plugin that gives every conversation its own dedicated folder in the workspace. Files created during a conversation are automatically collected into that folder and sorted into functional subfolders (code / docs / images / data / slides / archives / media / fonts / misc). The folder follows the conversation title, follows DSH archiving (moves between `对话/` and `对话归档/`), and can be renamed on demand. **Moves never overwrite and never delete, and every move is journaled.** Non-commercial use only (PolyForm Noncommercial 1.0.0).
+
+## Table of contents
+
+- [Features](#features)
+- [Example layout](#example-layout)
+- [Quick start](#quick-start)
+- [Tools](#tools)
+- [Installation](#installation)
+- [Configuration](#configuration)
+- [Data safety](#data-safety)
+- [How it works](#how-it-works)
+- [FAQ](#faq)
+- [Development](#development)
+- [License](#license)
+
+## Features
+
+| | |
+| --- | --- |
+| 📁 **One folder per conversation** | Every conversation gets its own folder automatically; files created during the conversation are collected into it instead of piling up at the workspace top level |
+| 🗂 **Automatic categorization** | Files are sorted into `代码(code) / 文档(docs) / 图片(images) / 数据(data) / 演示(slides) / 压缩包(archives) / 音视频(media) / 字体(fonts) / 其他(misc)` by extension |
+| 🏷 **Follows user renames** | The folder is renamed after the conversation title (`Title-MM-DD`); a timestamp placeholder is used before a title exists, with automatic suffixes on collisions |
+| 📦 **Archive-aware** | Archiving a conversation in DSH moves its folder into `对话归档/`; unarchiving moves it back. The real DSH archive state is always respected |
+| ✏️ **Rename anytime** | The `conv_rename` tool renames/moves any file on request; manual renames in Explorer work fine too |
+| 🔍 **Inspect anytime** | `conv_status` shows the current conversation folder path and layout |
+| 🧾 **Auditable moves** | Every move appends a line to an append-only log (`.dsh-moves.jsonl`) |
+| 🌏 **Bilingual** | Tool descriptions, system prompt, and notifications are available in Chinese and English |
+
+## Example layout
+
+After installation, your workspace looks like this:
+
+```
+workspace/
+├── 对话/                              ← active conversations
+│   ├── write-a-plugin-11-21/
+│   │   ├── 代码/   (js ts py ...)
+│   │   ├── 文档/   (md txt pdf ...)
+│   │   ├── 图片/   (png jpg svg ...)
+│   │   └── README.md                ← maintained by the plugin: rules + move log
+│   └── fix-a-bug-11-22/
+│       └── ...
+└── 对话归档/                          ← archived conversations
+    └── file-organizer-notes-11-21/
+        └── ...
+```
+
+## Quick start
+
+1. Install the plugin (see [Installation](#installation)).
+2. Start a new conversation — the plugin creates its folder automatically.
+3. Create files as usual; at the end of each turn they are collected and categorized, and the agent is notified.
+
+## Tools
+
+| Tool | Purpose |
+| --- | --- |
+| `conv_status` | Show the current conversation's folder path, category rules, and layout |
+| `conv_organize` | Organize manually: sort loose files at the folder root; `scope=workspace` also collects new top-level workspace files; `dryRun=true` prints a plan without moving anything |
+| `conv_rename` | Rename or move any file/folder inside the workspace on request (escape protection, no-overwrite, collision suffixing built in) |
+
+## Installation
+
+> Requires [DeepSeek Harness](https://github.com/deepseek-ai/DeepSeek-Harness). The plugin only moves local files — **no build step, no network access**.
+
+**Option 1 — local directory (recommended)**
+
+```bash
+git clone https://github.com/Xue080315/dsh-conversation-organizer.git
+```
+
+Then install from the cloned directory in DSH's plugin manager, or tell the agent:
+
+> Install `link:<cloned-directory-path>` with plugin_manager.
+
+**Option 2 — plugin market**
+
+If this plugin is listed in a plugin-market index you have configured, search for `dsh-conversation-organizer` and install with one click.
+
+**Option 3 — development mode (linked install)**
+
+Source changes take effect immediately; ideal for contributors:
+
+> Install `link:<source-directory>` with plugin_manager install_bundle.
+
+New conversations (or the next turn of existing ones) pick it up immediately; no restart needed.
+
+## Configuration
+
+Configuration lives in the `config` block of `cordis.patch.yml`; edit it before installing:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `rootDir` | `对话` | Root directory for active conversations (relative to the workspace root) |
+| `archiveDir` | `对话归档` | Root directory for archived conversations (relative to the workspace root) |
+| `autoCollect` | `true` | Auto-collect new top-level workspace files at the end of each turn |
+| `autoOrganize` | `true` | Auto-sort loose files into subfolders by extension |
+| `autoRename` | `true` | Auto-rename the folder when a title is generated or changed |
+| `collectGraceMs` | `5000` | Guard window: skip files modified within the last few seconds |
+| `categories` | built-in map | Category → extension list; replaces the built-in map wholesale |
+
+## Data safety
+
+This is where the plugin is most careful:
+
+- **Never deletes**: the code contains no delete/truncate calls at all (`unlink/rm/rmdir/truncate` — none). Files are only ever moved.
+- **Never overwrites**: every move checks that the target does not exist first. Note: Node on Windows implements `rename` via `MoveFileExW(REPLACE_EXISTING)`, which silently replaces an existing target — so the plugin enforces the pre-check on **all platforms**, refusing or suffixing with `(2)` instead.
+- **Auditable moves**: every move appends a line to the conversation folder's append-only `.dsh-moves.jsonl` (time, source, destination, reason).
+- **Symlink/junction escape protection**: `conv_rename` resolves real paths; any source or target escaping the workspace through a symlink or directory junction is rejected.
+- **Archive truth**: folder placement always follows DSH's own persisted archive list, re-checked at startup; folders of archived conversations are never wrongly moved back.
+- **Ownership protection**: when several conversations share one workspace, only files explicitly created by this conversation's tools are auto-collected.
+- **Runs no commands, no network**: the plugin only moves local files and writes its README.
+- **Honest boundary**: this is a guardrail against mistakes, not a security sandbox — the agent itself has shell access; the plugin guarantees that *it* performs no dangerous operations and that everything is traceable.
+
+## How it works
+
+```
+session created ──► folder "对话-MM-DD-HHmm" created (random suffix on collision)
+title generated ──► folder renamed to "Title-MM-DD", agent notified
+each turn end ────► new top-level files collected → categorized → logged
+conversation archived ──► folder moved to "对话归档"; unarchived ──► moved back
+plugin startup ───► all folder placements re-checked against DSH's archive list
+```
+
+Folders are identified by a hidden marker file (`.dsh-conversation.json`), so the original folder is always found again after plugin reloads or DSH restarts — never duplicated.
+
+## FAQ
+
+<details>
+<summary><b>Will it collect files from other conversations?</b></summary>
+No. With parallel conversations it only auto-collects files explicitly created by this conversation's tools (write/edit/conv_rename); a sweep fallback runs only when the workspace is exclusively used by one conversation. Dotfiles and files that existed before the conversation started are never touched.
+</details>
+
+<details>
+<summary><b>Where does the folder go when I archive a conversation?</b></summary>
+Archiving in DSH moves the folder from <code>对话/</code> to <code>对话归档/</code>; unarchiving moves it back. Even if you archived while the plugin was stopped, the next startup reconciles against DSH's real archive list.
+</details>
+
+<details>
+<summary><b>Can files get lost?</b></summary>
+No. The plugin cannot delete, never overwrites, and journals every move. The worst case is a skipped move because the target exists (picked up next turn).
+</details>
+
+<details>
+<summary><b>How do I change the category rules?</b></summary>
+Edit <code>categories</code> in <code>cordis.patch.yml</code>, e.g. move <code>sql</code> from code to data. Unrecognized extensions always land in <code>其他</code> — nothing is lost.
+</details>
+
+<details>
+<summary><b>Can I turn off auto-organization?</b></summary>
+Yes. Set <code>autoCollect</code>/<code>autoOrganize</code> to <code>false</code> and use <code>conv_organize</code> when needed.
+</details>
+
+<details>
+<summary><b>What are README.md and .dsh-moves.jsonl inside the folder?</b></summary>
+Both are plugin-maintained: README.md holds the category rules and the organization log (please don't edit), and .dsh-moves.jsonl is the append-only move journal. Neither takes part in organization.
+</details>
+
+## Development
+
+```bash
+git clone https://github.com/Xue080315/dsh-conversation-organizer.git
+cd dsh-conversation-organizer
+```
+
+- The whole plugin is a single file, `index.js` — no dependencies, no build step. `cordis.patch.yml` declares plugin metadata and defaults.
+- Syntax check after edits: `node --check index.js`
+- Regression tests (10 cases covering no-overwrite, case-only renames, symlink escape, archive behavior, startup reconciliation): `node --test --test-isolation=none <test-file>`
+- Hot reload: `remove_bundle` then `install_bundle` on this directory via plugin_manager.
+
+## License
+
+[PolyForm Noncommercial License 1.0.0](LICENSE) — free for personal, educational, and public-interest **non-commercial** use; **commercial use is prohibited**. See [LICENSE](LICENSE).
+
+## Credits
+
+- [DeepSeek Harness](https://github.com/deepseek-ai/DeepSeek-Harness) plugin system
+- [PolyForm Project](https://polyformproject.org) license text
