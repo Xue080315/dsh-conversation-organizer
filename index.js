@@ -1259,9 +1259,23 @@ export function apply(ctx, rawConfig) {
     return removed
   }
 
-  /** conv_delete 工具主体：解析目标 → 预览/确认 → 彻底删除。 */
-  async function deleteConversation(exec, args = {}) {
-    const session = sessionFor(exec)
+  /** 由 Agent 定位其会话（兼容 mock/测试传入仅有 id 的 agent 对象）。 */
+  function agentSession(agent) {
+    if (!agent) return undefined
+    if (agent.session) return agent.session
+    const id = agent.id
+    if (!id) return undefined
+    return sessionObjs.get(id) ?? agents()?.get(id)?.session
+  }
+
+  /**
+   * 删除主体：工具（conv_delete）与会话命令（/delete-session）共用。
+   * @param agent - 发起操作的活跃 Agent（用于定位工作区与弹出确认提示）
+   * @param targetText - 目标对话：完整 ID、唯一前缀或标题/文件夹名文字
+   * @param opts - { confirm, keepFolder, signal, callId }
+   */
+  async function runDeletion(agent, targetText, opts = {}) {
+    const session = agentSession(agent)
     if (!session) throw new Error('无法定位当前会话')
     const state = await ensureState(session)
     if (!state) throw new Error('无法定位当前会话的父会话')
@@ -1270,7 +1284,7 @@ export function apply(ctx, rawConfig) {
     if (!registry) throw new Error('当前环境不支持工作区服务（workspaceRegistry 不可用）')
     const entity = await workspaceEntityFor(workspace)
     const headers = await knownSessionHeaders()
-    const target = await resolveDeleteTarget(workspace, entity, headers, args.target)
+    const target = await resolveDeleteTarget(workspace, entity, headers, targetText)
     const rootId = resolveRootId(session) ?? session.id
     if (target.sessionId === session.id || target.sessionId === rootId) {
       throw new Error('不能删除当前正在使用的对话；请先切换到其他对话再删除。')
@@ -1288,7 +1302,7 @@ export function apply(ctx, rawConfig) {
         + '请重启 DSH 后再删除——重启后未打开的对话即可删除。',
       )
     }
-    if (args.confirm !== true) {
+    if (opts.confirm !== true) {
       return stripUndefined({
         deleted: false,
         needConfirm: true,
@@ -1309,12 +1323,12 @@ export function apply(ctx, rawConfig) {
         message: '这是删除预览，尚未删除任何内容。请向用户展示删除范围并确认后，以 confirm=true 再次调用；删除前还会弹出确认提示。',
       })
     }
-    const approved = await askDeletionConfirmation(exec, preview)
+    const approved = await askDeletionConfirmation({ agent, callId: opts.callId, signal: opts.signal }, preview)
     if (!approved) {
       return { deleted: false, cancelled: true, message: '用户取消了删除，未删除任何内容。' }
     }
-    if (exec?.signal?.aborted) throw new Error('操作已取消，未删除任何内容')
-    const removed = await performDeletion(exec, workspace, registry, headers, preview, args.keepFolder === true)
+    if (opts.signal?.aborted) throw new Error('操作已取消，未删除任何内容')
+    const removed = await performDeletion(agent, workspace, registry, headers, preview, opts.keepFolder === true)
     const ok = removed.errors.length === 0
     return stripUndefined({
       deleted: true,
@@ -1627,7 +1641,14 @@ export function apply(ctx, rawConfig) {
       },
       timeoutMs: 600000,
       async execute(args = {}, exec) {
-        return deleteConversation(exec, args)
+        const agent = exec?.agent
+        if (!agent) throw new Error('无法定位当前会话')
+        return runDeletion(agent, args.target, {
+          confirm: args.confirm === true,
+          keepFolder: args.keepFolder === true,
+          signal: exec?.signal,
+          callId: exec?.callId,
+        })
       },
     })
 
@@ -1637,6 +1658,38 @@ export function apply(ctx, rawConfig) {
       disposeRename()
       disposeList()
       disposeDelete()
+    }
+  })
+
+  // ---- 会话命令：供 Web UI 右键菜单「删除会话」调用（客户端 → remote.commands.execute → Host） ----
+  ctx.effect(() => {
+    const commands = ctx.get('commands')
+    if (!commands?.register) return undefined
+    try {
+      return commands.register({
+        name: 'delete-session',
+        description: '彻底删除一个对话（会话存储、工作区归属、归档/置顶记录、专属文件夹），执行前会弹出确认提示。',
+        input: { hint: '会话 ID 或标题' },
+        recordInput: true,
+        handler: async (invocation) => {
+          const targetText = String(invocation?.rawInput ?? '').trim()
+          if (!targetText) return { kind: 'error', text: '缺少要删除的对话（会话 ID 或标题）' }
+          try {
+            const result = await runDeletion(invocation.agent, targetText, {
+              confirm: true,
+              keepFolder: false,
+              signal: invocation.signal,
+            })
+            if (result?.deleted) return { kind: 'success', text: result.message }
+            return { kind: 'error', text: result?.message ?? '未删除任何内容' }
+          } catch (error) {
+            return { kind: 'error', text: error?.message ?? String(error) }
+          }
+        },
+      })
+    } catch (err) {
+      log(`会话命令注册失败：${err?.message}`)
+      return undefined
     }
   })
 }
