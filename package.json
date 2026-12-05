@@ -1,8 +1,8 @@
 {
   "name": "dsh-conversation-organizer",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
-  "description": "为每个对话自动创建工作区专属文件夹，按功能分类整理对话中新建的文件 · Per-conversation workspace folders with automatic functional file organization",
+  "description": "为每个对话自动创建工作区专属文件夹，按功能分类整理对话中新建的文件，并支持彻底删除对话 · Per-conversation workspace folders with automatic functional file organization and full conversation deletion",
   "keywords": [
     "deepseek-harness",
     "dsh",

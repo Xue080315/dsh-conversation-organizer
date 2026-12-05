@@ -1,4 +1,4 @@
-<div align="center">
+﻿<div align="center">
 
 <img src="icon.svg" width="72" alt="logo" />
 
@@ -6,21 +6,21 @@
 
 **A DeepSeek Harness host plugin for conversation workspace organization**
 
-One folder per conversation · automatic file categorization · archive-aware · rename anytime · safety-first journaling
+One folder per conversation · automatic file categorization · archive-aware · rename anytime · full conversation deletion · safety-first journaling
 
 [中文说明](README.md) · [English](#english)
 
 [![DSH Plugin](https://img.shields.io/badge/DSH-Host%20Plugin-4d6bfe)](https://github.com/deepseek-ai)
-[![Version](https://img.shields.io/badge/version-1.0.0-2ea44f)](package.json)
+[![Version](https://img.shields.io/badge/version-1.1.0-2ea44f)](package.json)
 [![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-c0392b)](LICENSE)
 [![No network](https://img.shields.io/badge/network-none-8e44ad)](#data-safety)
-[![Never deletes](https://img.shields.io/badge/data-move%20only%2C%20never%20delete-16a085)](#data-safety)
+[![Delete with confirm](https://img.shields.io/badge/delete-confirm%20gated-16a085)](#delete-conversations)
 
 </div>
 
 <a name="english"></a>
 
-A DeepSeek Harness (DSH) host plugin that gives every conversation its own dedicated folder in the workspace. Files created during a conversation are automatically collected into that folder and sorted into functional subfolders (code / docs / images / data / slides / archives / media / fonts / misc). The folder follows the conversation title, follows DSH archiving (moves between `对话/` and `对话归档/`), and can be renamed on demand. **Moves never overwrite and never delete, and every move is journaled.** Non-commercial use only (PolyForm Noncommercial 1.0.0).
+A DeepSeek Harness (DSH) host plugin that gives every conversation its own dedicated folder in the workspace. Files created during a conversation are automatically collected into that folder and sorted into functional subfolders (code / docs / images / data / slides / archives / media / fonts / misc). The folder follows the conversation title, follows DSH archiving (moves between `对话/` and `对话归档/`), and can be renamed on demand, and conversations can be **deleted completely** (`conv_delete`, confirmation-gated). Safety-first design: moves never overwrite, and every move/deletion is journaled — non-commercial use only (PolyForm Noncommercial 1.0.0).
 
 ## Table of contents
 
@@ -28,6 +28,7 @@ A DeepSeek Harness (DSH) host plugin that gives every conversation its own dedic
 - [Example layout](#example-layout)
 - [Quick start](#quick-start)
 - [Tools](#tools)
+- [Delete conversations](#delete-conversations)
 - [Installation](#installation)
 - [Configuration](#configuration)
 - [Data safety](#data-safety)
@@ -81,6 +82,23 @@ workspace/
 | `conv_status` | Show the current conversation's folder path, category rules, and layout |
 | `conv_organize` | Organize manually: sort loose files at the folder root; `scope=workspace` also collects new top-level workspace files; `dryRun=true` prints a plan without moving anything |
 | `conv_rename` | Rename or move any file/folder inside the workspace on request (escape protection, no-overwrite, collision suffixing built in) |
+| `conv_list` | List every conversation in the current workspace: session id, title, archived/pinned/live status, folder presence, deletability |
+| `conv_delete` | Delete a conversation completely: session storage, workspace accounting, archive/pin records, and the dedicated folder with all its files. Requires preview + explicit user confirmation; a prompt is shown before executing |
+
+## Delete conversations
+
+Just tell the agent “delete conversation XXX” (or use `conv_list` first to find the id). Deletion runs in three mandatory steps:
+
+1. **Preview** — `conv_delete` without `confirm` only returns the deletion scope (session id, title, folder, file count/size, archive status, subagent sessions) and deletes nothing.
+2. **Confirmation prompt** — with `confirm=true`, a confirmation card is shown (Delete conversation / Confirm / Cancel). Only an explicit **Confirm** proceeds.
+3. **Full cleanup** — session storage directory (all session log files) → workspace accounting → archive/pin records → dedicated conversation folder → deletion audit log.
+
+**Safety limits:**
+
+- Running conversations (including the current one) **cannot be deleted** — switch to another conversation first.
+- Deletion cascades to all subagent sessions of that conversation.
+- `keepFolder=true` deletes only the session itself and keeps the folder's files.
+- Every deletion writes an audit entry to `<DSH_HOME>/conversation-organizer/deletions.jsonl` (metadata only, not deleted content).
 
 ## Installation
 
@@ -126,13 +144,14 @@ Configuration lives in the `config` block of `cordis.patch.yml`; edit it before 
 
 This is where the plugin is most careful:
 
-- **Never deletes**: the code contains no delete/truncate calls at all (`unlink/rm/rmdir/truncate` — none). Files are only ever moved.
+- **Deletion has exactly one door**: `conv_delete` (confirmation-gated) is the only deletion entry point — preview, user confirmation, and audit logging all apply; apart from it the code contains no delete or truncate calls, and files are only ever moved.
 - **Never overwrites**: every move checks that the target does not exist first. Note: Node on Windows implements `rename` via `MoveFileExW(REPLACE_EXISTING)`, which silently replaces an existing target — so the plugin enforces the pre-check on **all platforms**, refusing or suffixing with `(2)` instead.
 - **Auditable moves**: every move appends a line to the conversation folder's append-only `.dsh-moves.jsonl` (time, source, destination, reason).
+- **Auditable deletions**: every deletion appends an entry to `<DSH_HOME>/conversation-organizer/deletions.jsonl` (session id, title, scope, failures) without deleted content.
 - **Symlink/junction escape protection**: `conv_rename` resolves real paths; any source or target escaping the workspace through a symlink or directory junction is rejected.
 - **Archive truth**: folder placement always follows DSH's own persisted archive list, re-checked at startup; folders of archived conversations are never wrongly moved back.
 - **Ownership protection**: when several conversations share one workspace, only files explicitly created by this conversation's tools are auto-collected.
-- **Runs no commands, no network**: the plugin only moves local files and writes its README.
+- **Runs no commands, no network**: the plugin only moves local files, deletes through `conv_delete`, and writes its README.
 - **Honest boundary**: this is a guardrail against mistakes, not a security sandbox — the agent itself has shell access; the plugin guarantees that *it* performs no dangerous operations and that everything is traceable.
 
 ## How it works
@@ -142,6 +161,7 @@ session created ──► folder "对话-MM-DD-HHmm" created (random suffix on c
 title generated ──► folder renamed to "Title-MM-DD", agent notified
 each turn end ────► new top-level files collected → categorized → logged
 conversation archived ──► folder moved to "对话归档"; unarchived ──► moved back
+conversation deleted ──► preview → user confirms → storage/accounting/archive records/folder removed → audit log
 plugin startup ───► all folder placements re-checked against DSH's archive list
 ```
 
@@ -188,7 +208,7 @@ cd dsh-conversation-organizer
 
 - The whole plugin is a single file, `index.js` — no dependencies, no build step. `cordis.patch.yml` declares plugin metadata and defaults.
 - Syntax check after edits: `node --check index.js`
-- Regression tests (10 cases covering no-overwrite, case-only renames, symlink escape, archive behavior, startup reconciliation): `node --test --test-isolation=none <test-file>`
+- Regression tests (16 cases covering no-overwrite, case-only renames, symlink escape, archive behavior, startup reconciliation, delete preview/confirm): `node --test --test-isolation=none <test-file>`
 - Hot reload: `remove_bundle` then `install_bundle` on this directory via plugin_manager.
 
 ## License

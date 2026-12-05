@@ -179,6 +179,71 @@ async function deepestExistingAncestor(p) {
   }
 }
 
+/** 人类可读的字节数。 */
+function humanBytes(n) {
+  const value = Number(n) || 0
+  if (value < 1024) return `${value} B`
+  const units = ['KB', 'MB', 'GB', 'TB']
+  let v = value / 1024
+  let i = 0
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++ }
+  return `${v >= 10 ? v.toFixed(0) : v.toFixed(1)} ${units[i]}`
+}
+
+/** 递归统计目录内文件数量与总字节数（限制数量上限，不跟随符号链接；失败按 0 计）。 */
+async function countTree(dir, budget = { files: 0, bytes: 0, limit: 20000 }) {
+  let entries = []
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true })
+  } catch {
+    return budget
+  }
+  for (const e of entries) {
+    if (budget.files >= budget.limit) break
+    const p = path.join(dir, e.name)
+    if (e.isDirectory()) {
+      await countTree(p, budget)
+    } else if (e.isFile()) {
+      try {
+        const st = await fs.stat(p)
+        budget.files++
+        budget.bytes += Number(st.size) || 0
+      } catch { /* 忽略 */ }
+    }
+  }
+  return budget
+}
+
+/** DSH 主目录（会话存储与插件的审计日志都在这里）。 */
+function dshHomePath() {
+  return process.env.DSH_HOME ?? path.join(os.homedir(), '.dsh')
+}
+
+/** 删除审计日志路径：记录每次删除的元数据（不含被删内容），便于事后追溯。 */
+function deletionLogPath() {
+  return path.join(dshHomePath(), 'conversation-organizer', 'deletions.jsonl')
+}
+
+/** 路径统一比较用（Windows 大小写不敏感）。 */
+function normPath(p) {
+  const s = String(p ?? '')
+  return process.platform === 'win32' ? s.toLowerCase() : s
+}
+
+/** 递归剥离对象/数组中的 undefined（工具返回值必须是 lossless JSON）。 */
+function stripUndefined(value) {
+  if (Array.isArray(value)) return value.map(stripUndefined)
+  if (value && typeof value === 'object') {
+    const out = {}
+    for (const [k, v] of Object.entries(value)) {
+      if (v === undefined) continue
+      out[k] = stripUndefined(v)
+    }
+    return out
+  }
+  return value
+}
+
 export const inject = ['tools']
 
 export function apply(ctx, rawConfig) {
@@ -289,6 +354,8 @@ export function apply(ctx, rawConfig) {
       '- conv_status：查看本文件夹当前布局',
       '- conv_organize：手动整理（scope=workspace 时同时收纳工作区顶层新增文件）',
       '- conv_rename：按用户要求重命名或移动文件',
+      '- conv_list：列出当前工作区的对话（ID、标题、归档状态）',
+      '- conv_delete：彻底删除某个对话（需用户确认）',
       '',
     ].join('\n')
     await fs.writeFile(readmePath, `${head}\n\n${headTag}${logSection.trim() ? `\n\n${logSection.trim()}` : ''}\n`)
@@ -844,14 +911,483 @@ export function apply(ctx, rawConfig) {
         `【对话整理】${intro}：${state.folder}${state.migrated ? '（已从归档区迁回）' : ''}`,
         `请把本对话中新建的文件写入该文件夹，并按功能放入子目录：${config.categoryNames.join('、')}；无法归类的放「${FALLBACK_CATEGORY}」。`,
         '每回合结束时插件会自动收纳工作区顶层由本对话新建的文件并分类（多个对话并行时只收本对话工具创建的文件），位置变化会以通知告知；找不到自己创建的文件时先运行 conv_status。',
-        '当用户在 DSH 中归档本对话时，文件夹会自动移入「对话归档」目录；解除归档时移回。工具：conv_status（查看布局）、conv_organize（手动整理）、conv_rename（按用户要求改名/移动）。文件夹中的 README.md 由插件维护，不要修改。',
+        '当用户在 DSH 中归档本对话时，文件夹会自动移入「对话归档」目录；解除归档时移回。工具：conv_status（查看布局）、conv_organize（手动整理）、conv_rename（按用户要求改名/移动）、conv_list（列出工作区对话）、conv_delete（彻底删除某个对话，需用户确认）。文件夹中的 README.md 由插件维护，不要修改。',
       ].join('\n'))
     } catch (err) {
       log(`agent/created 处理失败：${err?.message}`)
     }
   })
 
-  // ---- 系统提示 ----
+  // ---- 删除对话（彻底清理：会话存储 + 工作区归属 + 归档/置顶记录 + 专属文件夹） ----
+
+  const workspaceRegistry = () => ctx.get('workspaceRegistry')
+
+  /** 找到当前工作区对应的注册实体（workspace.json 里的记录）。 */
+  async function workspaceEntityFor(workspace) {
+    const registry = workspaceRegistry()
+    if (!registry) return undefined
+    let real
+    try {
+      real = await fs.realpath(workspace)
+    } catch {
+      real = workspace
+    }
+    const entities = registry.list()
+    return entities.find((e) => normPath(e.path) === normPath(real))
+      ?? entities.find((e) => normPath(e.path) === normPath(workspace))
+  }
+
+  /** 收集所有已知会话头（持久化快照 + 活跃会话），id -> header。 */
+  async function knownSessionHeaders() {
+    const map = new Map()
+    try {
+      const persistence = ctx.get('sessionPersistence')
+      for (const snap of await persistence?.list?.() ?? []) {
+        if (snap?.header?.id) map.set(snap.header.id, snap.header)
+      }
+    } catch { /* 忽略 */ }
+    try {
+      for (const session of ctx.get('sessions')?.list?.() ?? []) {
+        if (session?.header?.id) map.set(session.header.id, session.header)
+      }
+    } catch { /* 忽略 */ }
+    return map
+  }
+
+  /** 目标会话及其全部子代理后代（按 parentSession 闭包），返回 id 数组（目标在前）。 */
+  function sessionLineage(headers, targetId) {
+    const children = new Map()
+    for (const header of headers.values()) {
+      const parent = header.parentSession
+      if (!parent) continue
+      if (!children.has(parent)) children.set(parent, [])
+      children.get(parent).push(header.id)
+    }
+    const ids = []
+    const seen = new Set()
+    const stack = [targetId]
+    while (stack.length) {
+      const id = stack.pop()
+      if (seen.has(id)) continue
+      seen.add(id)
+      ids.push(id)
+      for (const child of children.get(id) ?? []) stack.push(child)
+    }
+    return ids
+  }
+
+  /** 读取会话标题（活跃会话优先走 sessionTitle，冷会话走 sessionQuery）。读不到返回 undefined。 */
+  async function readSessionTitle(sessionId) {
+    try {
+      const live = sessionObjs.get(sessionId) ?? agents()?.get(sessionId)?.session
+      if (live) {
+        const snap = ctx.get('sessionTitle')?.get(live)
+        if (snap?.title) return snap.title
+      }
+    } catch { /* 忽略 */ }
+    try {
+      const snap = await ctx.get('sessionQuery')?.readTitle?.(sessionId)
+      return snap?.title
+    } catch {
+      return undefined
+    }
+  }
+
+  /** 在工作区两个根目录中按标记文件查找会话文件夹。 */
+  async function findConversationFolder(workspace, sessionId) {
+    const roots = [path.resolve(workspace, config.rootDir), path.resolve(workspace, config.archiveDir)]
+    for (const root of roots) {
+      let entries = []
+      try {
+        entries = await fs.readdir(root, { withFileTypes: true })
+      } catch {
+        continue
+      }
+      for (const e of entries) {
+        if (!e.isDirectory() || e.name.startsWith('.')) continue
+        const folder = path.join(root, e.name)
+        try {
+          const marker = JSON.parse(await fs.readFile(path.join(folder, MARKER), 'utf8'))
+          if (marker?.sessionId === sessionId) return folder
+        } catch { /* 继续找 */ }
+      }
+    }
+    return undefined
+  }
+
+  /** 解析删除目标：完整 ID、唯一 ID 前缀，或标题/文件夹名中的文字。返回 { sessionId, title }。 */
+  async function resolveDeleteTarget(workspace, entity, headers, raw) {
+    const text = String(raw ?? '').trim()
+    if (!text) throw new Error('请提供要删除的对话：会话 ID、唯一 ID 前缀，或标题中的文字')
+    const candidates = new Set()
+    try {
+      for (const id of entity?.sessionIds ?? []) candidates.add(id)
+    } catch { /* 忽略 */ }
+    for (const header of headers.values()) {
+      if (header.cwd && normPath(path.resolve(header.cwd)) === normPath(workspace)) candidates.add(header.id)
+    }
+    if (candidates.size === 0) throw new Error('当前工作区没有可删除的对话')
+    // 1) 完整 ID 精确命中
+    if (candidates.has(text)) return { sessionId: text }
+    // 2) 唯一 ID 前缀（至少 8 个字符，避免误匹配）
+    const prefix = text.length >= 8 ? [...candidates].filter((id) => id.startsWith(text)) : []
+    if (prefix.length === 1) return { sessionId: prefix[0] }
+    // 3) 标题 / 文件夹名包含匹配
+    const lower = text.toLowerCase()
+    const matched = []
+    for (const id of candidates) {
+      const title = await readSessionTitle(id)
+      const folder = await findConversationFolder(workspace, id)
+      const folderName = folder ? path.basename(folder) : ''
+      const hit = (title && title.toLowerCase().includes(lower))
+        || (folderName && folderName.toLowerCase().includes(lower))
+      if (hit) matched.push({ id, title: title ?? folderName })
+    }
+    const combined = [...new Map([...prefix.map((id) => ({ id })), ...matched].map((m) => [m.id, m])).values()]
+    if (combined.length === 1) return { sessionId: combined[0].id }
+    if (combined.length === 0) throw new Error(`未找到与「${text}」匹配的对话；可先用 conv_list 查看全部对话`)
+    const list = combined.map((m) => `${m.id}${m.title ? `（${m.title}）` : ''}`).join('\n')
+    throw new Error(`「${text}」匹配到多个对话，请给出完整会话 ID：\n${list}`)
+  }
+
+  /** 弹出删除确认提示：优先使用用户提问卡片，其次审批弹窗；都没有则拒绝删除（宁可不删）。 */
+  async function askDeletionConfirmation(exec, preview) {
+    const name = preview.title ? `「${preview.title}」` : preview.sessionId
+    const question = `确认永久删除对话${name}？`
+    const detailParts = [
+      `会话：${preview.sessionId}`,
+      preview.createdAt ? `创建时间：${new Date(preview.createdAt).toLocaleString('zh-CN')}` : '',
+      preview.folder ? `专属文件夹：${preview.folder}` : '专属文件夹：无',
+      preview.folder
+        ? `其中 ${preview.folderFiles} 个文件（${humanBytes(preview.folderBytes)}）将一并删除`
+        : '',
+      preview.descendants > 0 ? `同时删除 ${preview.descendants} 个子代理会话` : '',
+      preview.archived ? '该对话当前处于归档状态' : '',
+      '此操作不可恢复。',
+    ].filter(Boolean)
+    const detail = detailParts.join('\n')
+    const userQuestions = ctx.get('userQuestions')
+    if (userQuestions?.ask) {
+      try {
+        const answer = await userQuestions.ask({
+          questions: [{
+            id: 'conv-delete-confirm',
+            header: '删除对话',
+            question,
+            detail,
+            options: [
+              { label: '确认删除', description: '永久删除会话记录与文件夹，不可恢复' },
+              { label: '取消', description: '不删除任何内容' },
+            ],
+            multiSelect: false,
+          }],
+          ...(exec?.agent ? { agent: exec.agent } : {}),
+          ...(exec?.signal ? { signal: exec.signal } : {}),
+        })
+        const item = answer?.answers?.find((a) => a.id === 'conv-delete-confirm')
+        if (!item) return false
+        const selected = Array.isArray(item.selected) ? item.selected : []
+        return selected.includes('确认删除') || (item.custom === '确认删除')
+      } catch (err) {
+        log(`删除确认提问失败：${err?.message}`)
+      }
+    }
+    const approval = ctx.get('approval')
+    if (approval?.request && exec?.agent) {
+      try {
+        const outcome = await approval.request({
+          agent: exec.agent,
+          toolName: 'conv_delete',
+          ...(exec.callId ? { callId: exec.callId } : {}),
+          reason: `${question}\n${detail}`,
+          displayReason: {
+            en: 'Permanently delete this conversation and all of its files. This cannot be undone.',
+            zh: `${question}\n${detail}`,
+          },
+          ...(exec?.signal ? { signal: exec.signal } : {}),
+        })
+        return outcome === 'allowed-once'
+      } catch (err) {
+        log(`删除确认审批失败：${err?.message}`)
+      }
+    }
+    throw new Error('当前环境没有可用的确认界面（userQuestions/approval 均不可用），已拒绝删除（安全优先）')
+  }
+
+  /** 追加一条删除审计日志（元数据，不含被删内容）。 */
+  async function journalDeletion(record) {
+    try {
+      await fs.mkdir(path.dirname(deletionLogPath()), { recursive: true })
+      await fs.appendFile(deletionLogPath(), JSON.stringify(record) + '\n')
+    } catch { /* 日志失败不影响删除结果 */ }
+  }
+
+  /** 生成删除预览（不含任何删除动作）。 */
+  async function buildDeletionPreview(workspace, registry, headers, targetId) {
+    const header = headers.get(targetId)
+    const title = await readSessionTitle(targetId)
+    const folder = await findConversationFolder(workspace, targetId)
+    const folderStats = folder ? await countTree(folder) : { files: 0, bytes: 0 }
+    const persistence = ctx.get('sessionPersistence')
+    const storageDirs = new Set()
+    const storageSessions = []
+    const lineage = sessionLineage(headers, targetId)
+    for (const id of lineage) {
+      let snap
+      try {
+        snap = await persistence?.stat?.(id)
+      } catch { snap = undefined }
+      if (!snap) continue
+      storageSessions.push(id)
+      if (typeof snap.location?.path === 'string') storageDirs.add(path.dirname(snap.location.path))
+    }
+    const archived = !!registry?.archivedSessionIds?.includes?.(targetId)
+    const pinned = !!registry?.pinnedSessionIds?.includes?.(targetId)
+    return {
+      sessionId: targetId,
+      title: title ?? undefined,
+      createdAt: header?.createdAt,
+      archived,
+      pinned,
+      descendants: lineage.length - 1,
+      lineage,
+      folder: folder ?? undefined,
+      folderFiles: folderStats.files,
+      folderBytes: folderStats.bytes,
+      storageDirs: [...storageDirs],
+      storageSessions,
+    }
+  }
+
+  /** 执行彻底删除（调用前必须已由用户确认）。单步失败不中断其余清理，最后汇总错误。 */
+  async function performDeletion(exec, workspace, registry, headers, preview, keepFolder) {
+    const removed = {
+      sessions: [],
+      storageDirs: [],
+      folder: undefined,
+      files: 0,
+      bytes: 0,
+      unarchived: [],
+      unpinned: [],
+      detached: [],
+      errors: [],
+    }
+    // 1) 先撤登记：解除归档/置顶，删除工作区归属（走注册服务，UI 会即时更新）
+    for (const id of preview.lineage) {
+      try {
+        if (registry.archivedSessionIds.includes(id)) {
+          await registry.unarchiveSession(id)
+          removed.unarchived.push(id)
+          archivedIds.delete(id)
+        }
+        if (registry.pinnedSessionIds.includes(id)) {
+          await registry.unpinSession(id)
+          removed.unpinned.push(id)
+        }
+        for (const entity of registry.list()) {
+          if (entity.sessionIds.includes(id)) {
+            await entity.detachSession(id)
+            removed.detached.push(id)
+          }
+        }
+      } catch (err) {
+        log(`撤除会话登记失败：${id} ${err?.message}`)
+        removed.errors.push(`撤除会话登记失败：${id} ${err?.message}`)
+      }
+    }
+    // 2) 删除会话存储目录（会话日志、锁文件等全部内容）
+    const persistence = ctx.get('sessionPersistence')
+    for (const id of preview.lineage) {
+      let snap
+      try {
+        snap = await persistence?.stat?.(id)
+      } catch { snap = undefined }
+      const location = snap?.location?.path
+      const dir = typeof location === 'string' ? path.dirname(location) : undefined
+      if (!dir) continue
+      try {
+        await fs.rm(dir, { recursive: true, force: true })
+        removed.storageDirs.push(dir)
+        removed.sessions.push(id)
+      } catch (err) {
+        log(`删除会话存储失败：${id} ${err?.message}`)
+        removed.errors.push(`删除会话存储失败：${id} ${err?.message}`)
+      }
+    }
+    // 3) 删除对话专属文件夹（解除归档可能触发本插件把文件夹移回活跃根，因此重新定位）
+    if (!keepFolder) {
+      const folderNow = await findConversationFolder(workspace, preview.sessionId)
+      if (folderNow) {
+        const stats = await countTree(folderNow)
+        try {
+          await fs.rm(folderNow, { recursive: true, force: true })
+          removed.folder = folderNow
+          removed.files = stats.files
+          removed.bytes = stats.bytes
+        } catch (err) {
+          log(`删除对话文件夹失败：${folderNow} ${err?.message}`)
+          removed.errors.push(`删除对话文件夹失败：${folderNow} ${err?.message}`)
+        }
+      }
+    }
+    // 4) 清理插件内存状态
+    for (const id of preview.lineage) {
+      states.delete(id)
+      knownFiles.delete(id)
+      sessionObjs.delete(id)
+      sessionRoots.delete(id)
+      pendingStates.delete(id)
+    }
+    // 5) 审计日志
+    await journalDeletion({
+      t: Date.now(),
+      action: 'delete-conversation',
+      sessionId: preview.sessionId,
+      title: preview.title,
+      workspace,
+      keepFolder: !!keepFolder,
+      lineage: preview.lineage,
+      storageDirs: removed.storageDirs,
+      folder: removed.folder,
+      files: removed.files,
+      bytes: removed.bytes,
+      detached: removed.detached,
+      unarchived: removed.unarchived,
+      unpinned: removed.unpinned,
+      errors: removed.errors,
+    })
+    return removed
+  }
+
+  /** conv_delete 工具主体：解析目标 → 预览/确认 → 彻底删除。 */
+  async function deleteConversation(exec, args = {}) {
+    const session = sessionFor(exec)
+    if (!session) throw new Error('无法定位当前会话')
+    const state = await ensureState(session)
+    if (!state) throw new Error('无法定位当前会话的父会话')
+    const workspace = state.workspace
+    const registry = workspaceRegistry()
+    if (!registry) throw new Error('当前环境不支持工作区服务（workspaceRegistry 不可用）')
+    const entity = await workspaceEntityFor(workspace)
+    const headers = await knownSessionHeaders()
+    const target = await resolveDeleteTarget(workspace, entity, headers, args.target)
+    const rootId = resolveRootId(session) ?? session.id
+    if (target.sessionId === session.id || target.sessionId === rootId) {
+      throw new Error('不能删除当前正在使用的对话；请先切换到其他对话再删除。')
+    }
+    // 运行中的对话（含任何子代理）一律拒绝删除
+    const liveIds = new Set()
+    try {
+      for (const s of ctx.get('sessions')?.list?.() ?? []) liveIds.add(s.id)
+    } catch { /* 忽略 */ }
+    const preview = await buildDeletionPreview(workspace, registry, headers, target.sessionId)
+    const liveHits = preview.lineage.filter((id) => liveIds.has(id))
+    if (liveHits.length) {
+      throw new Error(
+        `不能删除该对话（${liveHits.join('、')}）：它仍被 DSH 加载在内存中（打开过或正在运行），直接删除存储会导致 DSH 状态不一致。`
+        + '请重启 DSH 后再删除——重启后未打开的对话即可删除。',
+      )
+    }
+    if (args.confirm !== true) {
+      return stripUndefined({
+        deleted: false,
+        needConfirm: true,
+        preview: {
+          sessionId: preview.sessionId,
+          title: preview.title,
+          createdAt: preview.createdAt,
+          archived: preview.archived,
+          pinned: preview.pinned,
+          descendants: preview.descendants,
+          folder: preview.folder,
+          folderFiles: preview.folderFiles,
+          folderBytes: preview.folderBytes,
+          folderSize: humanBytes(preview.folderBytes),
+          storageDirs: preview.storageDirs,
+          storageSessions: preview.storageSessions.length,
+        },
+        message: '这是删除预览，尚未删除任何内容。请向用户展示删除范围并确认后，以 confirm=true 再次调用；删除前还会弹出确认提示。',
+      })
+    }
+    const approved = await askDeletionConfirmation(exec, preview)
+    if (!approved) {
+      return { deleted: false, cancelled: true, message: '用户取消了删除，未删除任何内容。' }
+    }
+    if (exec?.signal?.aborted) throw new Error('操作已取消，未删除任何内容')
+    const removed = await performDeletion(exec, workspace, registry, headers, preview, args.keepFolder === true)
+    const ok = removed.errors.length === 0
+    return stripUndefined({
+      deleted: true,
+      sessionId: preview.sessionId,
+      title: preview.title,
+      deletedSessions: removed.sessions,
+      deletedStorageDirs: removed.storageDirs,
+      deletedFolder: removed.folder,
+      deletedFiles: removed.files,
+      deletedBytes: removed.bytes,
+      deletedSize: humanBytes(removed.bytes),
+      unarchived: removed.unarchived,
+      unpinned: removed.unpinned,
+      detached: removed.detached,
+      journal: deletionLogPath(),
+      errors: removed.errors.length ? removed.errors : undefined,
+      message: ok
+        ? `已彻底删除对话${preview.title ? `「${preview.title}」` : ` ${preview.sessionId}`}：会话存储、工作区归属记录、归档/置顶记录、专属文件夹（${removed.files} 个文件，${humanBytes(removed.bytes)}）均已清理。`
+        : `对话${preview.title ? `「${preview.title}」` : ` ${preview.sessionId}`} 已删除，但有 ${removed.errors.length} 项清理失败，详见 errors；可重试调用。`,
+    })
+  }
+
+  /** conv_list 工具主体：列出当前工作区的对话。 */
+  async function listConversations(exec) {
+    const session = sessionFor(exec)
+    if (!session) throw new Error('无法定位当前会话')
+    const state = await ensureState(session)
+    if (!state) throw new Error('无法定位当前会话的父会话')
+    const workspace = state.workspace
+    const registry = workspaceRegistry()
+    const entity = await workspaceEntityFor(workspace)
+    const headers = await knownSessionHeaders()
+    const ids = new Set()
+    try {
+      for (const id of entity?.sessionIds ?? []) ids.add(id)
+    } catch { /* 忽略 */ }
+    for (const header of headers.values()) {
+      if (header.cwd && normPath(path.resolve(header.cwd)) === normPath(workspace)) ids.add(header.id)
+    }
+    const archived = new Set(registry?.archivedSessionIds ?? [])
+    const pinned = new Set(registry?.pinnedSessionIds ?? [])
+    const live = new Set()
+    try {
+      for (const s of ctx.get('sessions')?.list?.() ?? []) live.add(s.id)
+    } catch { /* 忽略 */ }
+    const items = []
+    for (const id of ids) {
+      const header = headers.get(id)
+      const title = await readSessionTitle(id)
+      const folder = await findConversationFolder(workspace, id)
+      const isLive = live.has(id)
+      items.push({
+        sessionId: id,
+        title: title ?? undefined,
+        createdAt: header?.createdAt,
+        archived: archived.has(id),
+        pinned: pinned.has(id),
+        live: isLive,
+        current: id === session.id,
+        folder: folder ?? undefined,
+        deletable: !isLive && id !== session.id,
+      })
+    }
+    items.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))
+    return stripUndefined({
+      workspace,
+      count: items.length,
+      conversations: items,
+      message: items.length ? '用 conv_delete 删除某个对话（先预览，再 confirm=true）。' : '当前工作区没有对话。',
+    })
+  }
+
+
 
   const sysPrompt = ctx.get('systemPrompt')
   sysPrompt?.section({
@@ -865,6 +1401,7 @@ export function apply(ctx, rawConfig) {
       '4. 用户要求改名或移动文件时用 conv_rename；需要手动整理时用 conv_organize。',
       '5. 用户在 DSH 中归档/解除归档本对话时，文件夹会自动移入/移出「对话归档」目录；路径变化以通知或 conv_status 为准。',
       '6. 该文件夹中的 README.md 由插件维护，不要修改或删除。',
+      '7. 用户要求查看或删除某个对话时：先用 conv_list 列出对话，再用 conv_delete 预览删除范围；删除必须经用户确认（执行前会弹出确认提示），正在运行中的对话（包括当前对话）不能删除。',
     ].join('\n'),
   })
 
@@ -1044,10 +1581,62 @@ export function apply(ctx, rawConfig) {
       },
     })
 
+    const disposeList = ctx.tools.register({
+      name: 'conv_list',
+      description: '列出当前工作区的所有对话：会话 ID、标题、是否归档/置顶/运行中、是否有专属文件夹、是否可删除。用于查找要删除或操作的对话。',
+      parameters: {
+        type: 'object',
+        properties: {},
+        additionalProperties: false,
+      },
+      output: {
+        schema: { type: 'object', additionalProperties: true },
+        render: (args, value) => textBlock(value),
+      },
+      timeoutMs: 60000,
+      async execute(args = {}, exec) {
+        return listConversations(exec)
+      },
+    })
+
+    const disposeDelete = ctx.tools.register({
+      name: 'conv_delete',
+      description: '彻底删除一个对话：会话存储文件、工作区归属记录、归档/置顶记录，以及该对话的专属文件夹（含其中全部文件）。必须先用 target 预览删除范围，向用户确认后以 confirm=true 再次调用；执行前还会弹出确认提示。正在运行中的对话（包括当前对话）不能删除。',
+      parameters: {
+        type: 'object',
+        properties: {
+          target: {
+            type: 'string',
+            description: '要删除的对话：完整会话 ID、唯一 ID 前缀，或标题/文件夹名中包含的文字。',
+          },
+          confirm: {
+            type: 'boolean',
+            description: '必须显式传 true 才会进入确认与删除流程；省略或 false 只返回删除预览，不删除任何内容。',
+          },
+          keepFolder: {
+            type: 'boolean',
+            description: '为 true 时保留对话文件夹中的文件，只删除会话本体。默认 false（文件夹一起删除）。',
+          },
+        },
+        required: ['target'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: { type: 'object', additionalProperties: true },
+        render: (args, value) => textBlock(value),
+      },
+      timeoutMs: 600000,
+      async execute(args = {}, exec) {
+        return deleteConversation(exec, args)
+      },
+    })
+
     return () => {
       disposeStatus()
       disposeOrganize()
       disposeRename()
+      disposeList()
+      disposeDelete()
     }
   })
 }

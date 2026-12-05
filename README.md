@@ -6,18 +6,18 @@
 
 **对话工作区整理 · DeepSeek Harness Host 插件**
 
-每个对话一个专属文件夹 · 文件自动分类 · 归档跟随 · 随时改名 · 数据安全可回溯
+每个对话一个专属文件夹 · 文件自动分类 · 归档跟随 · 随时改名 · 彻底删除对话 · 数据安全可回溯
 
 [![DSH Plugin](https://img.shields.io/badge/DSH-Host%20Plugin-4d6bfe)](https://github.com/deepseek-ai)
-[![Version](https://img.shields.io/badge/version-1.0.0-2ea44f)](package.json)
+[![Version](https://img.shields.io/badge/version-1.1.0-2ea44f)](package.json)
 [![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-c0392b)](LICENSE)
 [![No network](https://img.shields.io/badge/network-none-8e44ad)](#数据安全)
-[![Never deletes](https://img.shields.io/badge/data-move%20only%2C%20never%20delete-16a085)](#数据安全)
+[![Delete with confirm](https://img.shields.io/badge/delete-confirm%20gated-16a085)](#-删除对话)
 [![English](https://img.shields.io/badge/📖_English_README-README.en.md-2b7de9)](README.en.md)
 
 </div>
 
-**English** — A DeepSeek Harness (DSH) host plugin that gives every conversation its own dedicated folder in the workspace. Files created during a conversation are automatically collected into that folder and sorted into functional subfolders (code / docs / images / data / slides / archives / media / fonts / misc). The folder follows the conversation title, follows DSH archiving (moves between `对话/` and `对话归档/`), and can be renamed on demand via a tool. Safety-first design: **moves never overwrite and never delete, and every move is journaled** — non-commercial use only (PolyForm Noncommercial 1.0.0). For the full English documentation, see **[README.en.md](README.en.md)**.
+**English** — A DeepSeek Harness (DSH) host plugin that gives every conversation its own dedicated folder in the workspace. Files created during a conversation are automatically collected into that folder and sorted into functional subfolders (code / docs / images / data / slides / archives / media / fonts / misc). The folder follows the conversation title, follows DSH archiving (moves between `对话/` and `对话归档/`), can be renamed on demand, and conversations can be **deleted completely** (`conv_delete`, confirmation-gated). Safety-first design: moves never overwrite, and every move/deletion is journaled — non-commercial use only (PolyForm Noncommercial 1.0.0). For the full English documentation, see **[README.en.md](README.en.md)**.
 
 ---
 
@@ -27,6 +27,7 @@
 - [效果示例](#-效果示例)
 - [快速上手](#-快速上手)
 - [提供的工具](#-提供的工具)
+- [删除对话](#-删除对话)
 - [安装](#-安装)
 - [配置](#️-配置)
 - [数据安全](#-数据安全)
@@ -45,9 +46,10 @@
 | 🗂 **自动分类** | 按扩展名自动分入 `代码 / 文档 / 图片 / 数据 / 演示 / 压缩包 / 音视频 / 字体 / 其他` 子目录 |
 | 🏷 **命名跟着用户走** | 文件夹随对话标题自动改名（`标题-MM-DD`）；标题未生成时用时间戳占位，撞名自动加序号 |
 | 📦 **归档跟随** | 在 DSH 中归档对话 → 文件夹自动移入 `对话归档/`；解除归档 → 自动移回 `对话/`。以 DSH 的真实归档状态为准，绝不误搬 |
+| 🗑 **彻底删除对话** | `conv_delete` 删除会话存储、工作区归属、归档/置顶记录与专属文件夹；**执行前弹出确认提示**，运行中的对话不可删除 |
 | ✏️ **随时改名** | `conv_rename` 工具按你的要求重命名/移动任意文件；自己动手在资源管理器里改也没问题 |
-| 🔍 **随时查看** | `conv_status` 随时查看当前对话的文件夹路径与布局 |
-| 🧾 **移动可回溯** | 每次移动都追加一条只增不删的日志（`.dsh-moves.jsonl`），出问题可逐条还原 |
+| 🔍 **随时查看** | `conv_status` 查看当前对话布局；`conv_list` 列出工作区全部对话 |
+| 🧾 **全程可回溯** | 移动写入只增不删的 `.dsh-moves.jsonl`；删除写入审计日志 `deletions.jsonl` |
 | 🌏 **中英双语** | 工具说明、系统提示、通知均为中英双语 |
 
 ## 📁 效果示例
@@ -82,6 +84,23 @@
 | `conv_status` | 查看本对话专属文件夹的路径、分类规则与当前布局 |
 | `conv_organize` | 手动整理：把文件夹根部散落文件分入子目录；`scope=workspace` 时同时收纳工作区顶层新增文件；`dryRun=true` 只出计划不动文件 |
 | `conv_rename` | 按你的要求重命名或移动工作区内的文件/文件夹（自动防越界、防覆盖、撞名加序号） |
+| `conv_list` | 列出当前工作区全部对话：会话 ID、标题、归档/置顶/运行中状态、是否有专属文件夹、是否可删除 |
+| `conv_delete` | 彻底删除一个对话：会话存储、工作区归属、归档/置顶记录、专属文件夹（含全部文件）。需先预览、再由用户确认；执行前弹出确认提示 |
+
+## 🗑 删除对话
+
+对 Agent 说「删除对话 XXX」即可（也可先用 `conv_list` 查看全部对话）。删除流程分三步，**任何一步都不会跳过**：
+
+1. **预览**：`conv_delete` 不带 `confirm` 时只返回删除范围（会话 ID、标题、文件夹、文件数量与大小、归档状态、子代理会话数），不删除任何内容
+2. **确认提示**：带 `confirm=true` 调用时，会弹出确认卡片（删除对话 / 确认删除 / 取消），只有用户明确点「确认删除」才会继续
+3. **彻底清理**：删除会话存储目录（会话日志等全部文件）→ 撤除工作区归属 → 移除归档/置顶记录 → 删除对话专属文件夹 → 写删除审计日志
+
+**安全限制**：
+
+- 正在运行中的对话（包括当前对话）**不能删除**——请先切换到其他对话再删
+- 删除会级联清理该对话的全部子代理会话
+- `keepFolder=true` 可只删会话本体、保留文件夹里的文件
+- 每次删除都会写入 `<DSH_HOME>/conversation-organizer/deletions.jsonl` 审计日志（元数据，不含被删内容），可追溯
 
 ## 📦 安装
 
@@ -127,13 +146,14 @@ git clone https://github.com/Xue080315/dsh-conversation-organizer.git
 
 这是本插件最花心思的部分：
 
-- **永不删除**：代码中不存在任何删除/清空类调用（`unlink/rm/rmdir/truncate` 均无）。文件只会被移动，不会消失。
+- **删除只有一条路**：`conv_delete`（且必须由用户确认）是唯一的删除入口——它受 [删除对话](#-删除对话) 的预览/确认/审计三重约束；除此之外代码中没有任何删除或清空调用，文件只会被移动。
 - **绝不覆盖**：所有移动都经过「目标不存在」预检。特别说明：Node 在 Windows 上的 `rename` 底层是 `MoveFileExW(REPLACE_EXISTING)`，目标存在时会被**静默替换**——插件在**全平台**强制预检，目标已存在则拒绝或自动加 `(2)` 后缀。
 - **移动可回溯**：每次移动向会话文件夹的 `.dsh-moves.jsonl` 追加一条只增不删的日志（时间、原路径、新路径、原因）。
+- **删除可审计**：每次删除向 `<DSH_HOME>/conversation-organizer/deletions.jsonl` 追加一条审计日志（会话 ID、标题、删除范围、失败项），不含被删内容。
 - **符号链接越界防护**：`conv_rename` 会解析真实路径（realpath），源或目标只要经符号链接/目录联接（junction）落到工作区之外，一律拒绝。
 - **归档跟随真实状态**：文件夹位置以 DSH 自身的持久化归档名单为准，启动时自动对账校正，已归档会话的文件夹不会被误搬回活跃区。
 - **归属保护**：多个对话并行共用同一工作区时，只自动收纳**本对话工具明确创建**的文件，避免误收其它对话的文件。
-- **不执行命令、无网络访问**：插件只做本机文件移动与 README 写入。
+- **不执行命令、无网络访问**：插件只做本机文件移动、删除与 README 写入。
 - **诚实边界**：这是防误操作的护栏，不是安全沙箱——Agent 本身拥有 shell 权限，恶意行为无法由插件阻止；插件保证的是「自己不做危险操作、操作可回溯」。
 
 ## 🧭 工作原理（简版）
@@ -143,6 +163,7 @@ git clone https://github.com/Xue080315/dsh-conversation-organizer.git
 标题生成 ──► 文件夹改名为「标题-MM-DD」并通知 Agent
 每个回合 ──► 自动收纳工作区顶层本对话新建的文件 → 按扩展名分类 → 写整理记录
 归档对话 ──► 文件夹移入「对话归档」；解除归档 ──► 移回「对话」
+删除对话 ──► 预览 → 用户确认 → 删除会话存储/归属/归档记录/文件夹 → 写审计日志
 插件启动 ──► 对照 DSH 归档名单校正所有文件夹位置
 ```
 
@@ -162,7 +183,12 @@ git clone https://github.com/Xue080315/dsh-conversation-organizer.git
 
 <details>
 <summary><b>文件会丢吗？</b></summary>
-不会。插件没有删除能力、不会覆盖既有文件、每一步移动都有日志可回溯。最坏情况是某次移动因目标已存在而跳过（下回合再收）。
+正常情况下不会：插件不会覆盖既有文件，每一步移动都有日志，最坏情况是某次移动因目标已存在而跳过（下回合再收）。唯一的删除入口是 <code>conv_delete</code>，它需要用户明确确认，并会把删除范围写入审计日志。
+</details>
+
+<details>
+<summary><b>怎么删除一个对话？</b></summary>
+直接对 Agent 说「删除对话 XXX」，或先用 <code>conv_list</code> 找到会话 ID 再删。删除前会弹出确认卡片；确认后会话存储、工作区登记、归档/置顶记录、专属文件夹都会被清理。正在运行的对话（包括当前对话）不能删除，请先切换走。
 </details>
 
 <details>
@@ -189,7 +215,7 @@ cd dsh-conversation-organizer
 
 - 源码只有一个文件 `index.js`，无依赖、无构建步骤；`cordis.patch.yml` 声明插件元信息与配置。
 - 修改后语法检查：`node --check index.js`
-- 回归测试（10 个用例，覆盖防覆盖/大小写改名/符号链接越界/归档跟随/启动对账等）：
+- 回归测试（16 个用例，覆盖防覆盖/大小写改名/符号链接越界/归档跟随/启动对账/删除预览与确认等）：
   `node --test --test-isolation=none <测试文件>`
 - 热加载：用 plugin_manager 对该目录 `remove_bundle` 再 `install_bundle`。
 
