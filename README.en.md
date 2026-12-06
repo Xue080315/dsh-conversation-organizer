@@ -1,4 +1,4 @@
-﻿<div align="center">
+<div align="center">
 
 <img src="icon.svg" width="72" alt="logo" />
 
@@ -11,7 +11,7 @@ One folder per conversation · automatic file categorization · archive-aware ·
 [中文说明](README.md) · [English](#english)
 
 [![DSH Plugin](https://img.shields.io/badge/DSH-Host%20Plugin-4d6bfe)](https://github.com/deepseek-ai)
-[![Version](https://img.shields.io/badge/version-1.1.0-2ea44f)](package.json)
+[![Version](https://img.shields.io/badge/version-1.2.0-2ea44f)](package.json)
 [![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-c0392b)](LICENSE)
 [![No network](https://img.shields.io/badge/network-none-8e44ad)](#data-safety)
 [![Delete with confirm](https://img.shields.io/badge/delete-confirm%20gated-16a085)](#delete-conversations)
@@ -45,6 +45,7 @@ A DeepSeek Harness (DSH) host plugin that gives every conversation its own dedic
 | 🗂 **Automatic categorization** | Files are sorted into `代码(code) / 文档(docs) / 图片(images) / 数据(data) / 演示(slides) / 压缩包(archives) / 音视频(media) / 字体(fonts) / 其他(misc)` by extension |
 | 🏷 **Follows user renames** | The folder is renamed after the conversation title (`Title-MM-DD`); a timestamp placeholder is used before a title exists, with automatic suffixes on collisions |
 | 📦 **Archive-aware** | Archiving a conversation in DSH moves its folder into `对话归档/`; unarchiving moves it back. The real DSH archive state is always respected |
+| 🗑 **Full conversation deletion** | `conv_delete` removes session storage, workspace accounting, archive/pin records, and the dedicated folder after a confirmation prompt. An opened-but-idle conversation can be deleted directly and is dropped from DSH's in-memory store — no restart needed; only the current or actively-replying conversation is refused |
 | ✏️ **Rename anytime** | The `conv_rename` tool renames/moves any file on request; manual renames in Explorer work fine too |
 | 🔍 **Inspect anytime** | `conv_status` shows the current conversation folder path and layout |
 | 🧾 **Auditable moves** | Every move appends a line to an append-only log (`.dsh-moves.jsonl`) |
@@ -83,21 +84,25 @@ workspace/
 | `conv_organize` | Organize manually: sort loose files at the folder root; `scope=workspace` also collects new top-level workspace files; `dryRun=true` prints a plan without moving anything |
 | `conv_rename` | Rename or move any file/folder inside the workspace on request (escape protection, no-overwrite, collision suffixing built in) |
 | `conv_list` | List every conversation in the current workspace: session id, title, archived/pinned/live status, folder presence, deletability |
-| `conv_delete` | Delete a conversation completely: session storage, workspace accounting, archive/pin records, and the dedicated folder with all its files. Requires preview + explicit user confirmation; a prompt is shown before executing |
+| `conv_delete` | Delete a conversation completely: session storage, workspace accounting, archive/pin records, and the dedicated folder with all its files. Requires preview + explicit user confirmation; a prompt is shown before executing. The current conversation and an actively-replying conversation are refused; an opened-but-idle conversation can be deleted directly (no restart) |
 
 ## Delete conversations
 
-Just tell the agent “delete conversation XXX” (or use `conv_list` first to find the id). Deletion runs in three mandatory steps:
+Just tell the agent “delete conversation XXX” (or use `conv_list` first to find the id), or right-click a conversation in the sidebar and choose **Delete conversation**. Deletion runs in three mandatory steps:
 
-1. **Preview** — `conv_delete` without `confirm` only returns the deletion scope (session id, title, folder, file count/size, archive status, subagent sessions) and deletes nothing.
-2. **Confirmation prompt** — with `confirm=true`, a confirmation card is shown (Delete conversation / Confirm / Cancel). Only an explicit **Confirm** proceeds.
-3. **Full cleanup** — session storage directory (all session log files) → workspace accounting → archive/pin records → dedicated conversation folder → deletion audit log.
+1. **Preview** — `conv_delete` without `confirm` only returns the deletion scope (session id, title, folder, file count/size, archive status, subagent sessions, whether it is loaded in memory) and deletes nothing.
+2. **Confirmation prompt** — with `confirm=true`, a confirmation card is shown (**Confirm** / **Delete conversation only, keep the folder** / **Cancel**). Only an explicit choice proceeds.
+3. **Full cleanup** — remove the session from DSH's in-memory store (through the normal disposal path) → delete the session storage directory (all session log files) → workspace accounting → archive/pin records → dedicated conversation folder → deletion audit log.
 
 **Safety limits:**
 
-- Running conversations (including the current one) **cannot be deleted** — switch to another conversation first.
+- The current conversation (the one executing the deletion) **cannot be deleted** — switch to another conversation first.
+- Conversations that are actively generating a reply **cannot be deleted** — stop the reply first.
+- **A conversation that was merely opened (loaded in memory) CAN be deleted**: it disappears from the list immediately, is dropped from DSH's in-memory store (it will not reappear after a page refresh), and its storage is removed — **no DSH restart required**.
+- If the storage is briefly locked by the OS, the plugin retries, then moves it to `<DSH_HOME>/conversation-organizer/trash/` and deletes it automatically on the next DSH start (the conversation is already gone from the list — nothing for you to do).
+- **Automatic orphan-folder sweep**: at DSH startup the plugin deletes any stray folder whose marker points to a session that no longer exists (no matter how it was deleted), so empty shells don't linger in Explorer.
 - Deletion cascades to all subagent sessions of that conversation.
-- `keepFolder=true` deletes only the session itself and keeps the folder's files.
+- `keepFolder=true` deletes only the session itself and keeps the folder's files (the confirmation card also offers **Delete conversation only, keep the folder**).
 - Every deletion writes an audit entry to `<DSH_HOME>/conversation-organizer/deletions.jsonl` (metadata only, not deleted content).
 
 ## Installation
@@ -161,8 +166,8 @@ session created ──► folder "对话-MM-DD-HHmm" created (random suffix on c
 title generated ──► folder renamed to "Title-MM-DD", agent notified
 each turn end ────► new top-level files collected → categorized → logged
 conversation archived ──► folder moved to "对话归档"; unarchived ──► moved back
-conversation deleted ──► preview → user confirms → storage/accounting/archive records/folder removed → audit log
-plugin startup ───► all folder placements re-checked against DSH's archive list
+conversation deleted ──► preview → user confirms → removed from DSH's in-memory store → storage/accounting/archive records/folder removed → audit log
+plugin startup ───► all folder placements re-checked against DSH's archive list; session storage left from previous runs (trash) purged
 ```
 
 Folders are identified by a hidden marker file (`.dsh-conversation.json`), so the original folder is always found again after plugin reloads or DSH restarts — never duplicated.
@@ -181,7 +186,12 @@ Archiving in DSH moves the folder from <code>对话/</code> to <code>对话归�
 
 <details>
 <summary><b>Can files get lost?</b></summary>
-No. The plugin cannot delete, never overwrites, and journals every move. The worst case is a skipped move because the target exists (picked up next turn).
+Normally no: the plugin never overwrites an existing file, journals every move, and the worst case is a skipped move because the target exists (picked up next turn). The only deletion entry point is <code>conv_delete</code>, which requires explicit user confirmation and writes the scope to the audit log.
+</details>
+
+<details>
+<summary><b>How do I delete a conversation?</b></summary>
+Tell the agent “delete conversation XXX”, use <code>conv_list</code> first to find the id, or right-click the conversation in the sidebar and choose <b>Delete conversation</b>. A confirmation card is shown; after confirming, session storage, workspace accounting, archive/pin records, and the dedicated folder are removed. The current conversation and an actively-replying conversation cannot be deleted; an opened-but-idle conversation can be deleted directly and does not come back after a page refresh — no DSH restart needed.
 </details>
 
 <details>
@@ -206,9 +216,9 @@ git clone https://github.com/Xue080315/dsh-conversation-organizer.git
 cd dsh-conversation-organizer
 ```
 
-- The whole plugin is a single file, `index.js` — no dependencies, no build step. `cordis.patch.yml` declares plugin metadata and defaults.
+- No dependencies, no build step: Host-side logic and tools live in `index.js`, the Web context-menu half in `client.js`; `cordis.patch.yml` declares plugin metadata and defaults.
 - Syntax check after edits: `node --check index.js`
-- Regression tests (16 cases covering no-overwrite, case-only renames, symlink escape, archive behavior, startup reconciliation, delete preview/confirm): `node --test --test-isolation=none <test-file>`
+- Regression tests (32 cases covering no-overwrite, case-only renames, symlink escape, archive behavior, startup reconciliation, delete preview/confirm, keep-folder option, opened-conversation deletion with in-memory removal, fallback notification, the session command, cross-workspace deletion, ancestor-session protection, no folder recreation after deletion, orphan-folder sweep, the Web context menu, startup purge): `node --test --test-isolation=none <test-file>`
 - Hot reload: `remove_bundle` then `install_bundle` on this directory via plugin_manager.
 
 ## License

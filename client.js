@@ -1,7 +1,8 @@
 /**
  * 对话工作区整理 · Web 客户端半边
- * 在会话列表的右键菜单中增加「删除会话」：调用 Host 命令 /delete-session <会话ID>，
- * 由 Host 弹出确认提示并执行彻底删除。
+ * 在会话列表的右键菜单中稳定加入「删除会话」：调用 Host 命令 /delete-session <会话ID>，
+ * 由 Host 弹出确认提示并执行彻底删除。已打开但空闲的对话可直接删除（无需重启 DSH），
+ * 能不能删、为什么不能删由 Host 统一判定并通过通知返回明确原因。
  */
 window.__ModuleLoader__.load({
   id: 'dsh-conversation-organizer',
@@ -38,30 +39,27 @@ window.__ModuleLoader__.load({
           id: 'conversation-organizer.delete-session',
           target: 'session',
           order: 650,
-          resolve: (target) => {
-            const current = currentSessionId()
-            // 当前对话不能删除（Host 也会拒绝），直接不显示
-            if (!current || target.sessionId === current) return []
-            return [{
-              id: 'delete-session',
-              label: t('delete.menu'),
-              danger: true,
-              separatorBefore: true,
-              run: async () => {
-                try {
-                  const currentId = currentSessionId()
-                  if (!currentId) throw new Error(t('delete.noSession'))
-                  const result = await ctx.remote.commands.execute(currentId, `/delete-session ${target.sessionId}`, [])
-                  if (!result.ok) throw new Error(result.error.message)
-                  if (result.value === undefined) throw new Error(t('delete.unavailable'))
-                  if (result.value.result.kind === 'error') throw new Error(result.value.result.text)
-                  ctx.contextMenus.notify(t('delete.done'), true)
-                } catch (error) {
-                  ctx.contextMenus.notify(error && error.message ? error.message : String(error), false)
-                }
-              },
-            }]
-          },
+          // 每个会话都稳定显示「删除会话」；具体能不能删、为什么不能删，由 Host 统一判定，
+          // 点击后通过通知给出明确原因，避免菜单项时有时无。
+          resolve: (target) => [{
+            id: 'delete-session',
+            label: t('delete.menu'),
+            danger: true,
+            separatorBefore: true,
+            run: async () => {
+              try {
+                const currentId = currentSessionId()
+                if (!currentId) throw new Error(t('delete.noSession'))
+                const result = await ctx.remote.commands.execute(currentId, `/delete-session ${target.sessionId}`, [])
+                if (!result.ok) throw new Error(result.error.message)
+                if (result.value === undefined) throw new Error(t('delete.unavailable'))
+                if (result.value.result.kind === 'error') throw new Error(result.value.result.text)
+                ctx.contextMenus.notify(result.value.result.text || t('delete.done'), true)
+              } catch (error) {
+                ctx.contextMenus.notify(error && error.message ? error.message : String(error), false)
+              }
+            },
+          }],
         }), 'conversation-organizer: delete session menu')
       },
     }
