@@ -331,6 +331,19 @@ export function apply(ctx, rawConfig) {
   }
   const agents = () => ctx.get('agents')
   const workingDirectory = () => ctx.get('workingDirectory')
+  const workspaceRegistry = () => ctx.get('workspaceRegistry')
+
+  /** 注册实体的主目录：0.4.0+ 走 environments.mainDirectory(defaultEnvironmentId)；旧版回退 entity.path。 */
+  function entityMainDir(registry, entity) {
+    if (!registry || !entity) return undefined
+    const envId = entity.defaultEnvironmentId
+    const envs = registry.environments
+    if (envId && typeof envs?.mainDirectory === 'function') {
+      try { return envs.mainDirectory(envId) } catch { /* 退回旧版字段 */ }
+    }
+    if (typeof entity.path === 'string') return entity.path
+    return undefined
+  }
 
   /** 向上解析主会话；父链无法解析时返回 undefined（子代理事件宁可不处理也不误建夹）。 */
   function resolveRootId(session) {
@@ -749,10 +762,22 @@ export function apply(ctx, rawConfig) {
     try {
       const data = await refreshArchivedIds()
       if (!data) return
-      const workspaces = Object.values(data?.tables?.workspaces ?? {})
-      for (const ws of workspaces) {
-        const wsPath = ws?.path
-        if (typeof wsPath !== 'string' || !path.isAbsolute(wsPath)) continue
+      const registry = workspaceRegistry()
+      const wsPaths = (registry?.list?.() ?? [])
+        .map((entity) => entityMainDir(registry, entity))
+        .filter((p) => typeof p === 'string' && path.isAbsolute(p))
+      if (wsPaths.length === 0) {
+        // 兜底：直接读存储文件（v2 记录带 path；v3 从 environments 表取主目录）
+        const tables = data?.tables ?? {}
+        for (const ws of Object.values(tables?.workspaces ?? {})) {
+          let p = ws?.path
+          if (typeof p !== 'string' && typeof ws?.defaultEnvironmentId === 'string') {
+            p = tables?.environments?.[ws.defaultEnvironmentId]?.resources?.[0]?.path
+          }
+          if (typeof p === 'string' && path.isAbsolute(p) && !wsPaths.includes(p)) wsPaths.push(p)
+        }
+      }
+      for (const wsPath of wsPaths) {
         try {
           if (!(await fs.stat(wsPath)).isDirectory()) continue
         } catch { continue }
@@ -1006,8 +1031,6 @@ export function apply(ctx, rawConfig) {
 
   // ---- 删除对话（彻底清理：会话存储 + 工作区归属 + 归档/置顶记录 + 专属文件夹） ----
 
-  const workspaceRegistry = () => ctx.get('workspaceRegistry')
-
   /** 找到当前工作区对应的注册实体（workspace.json 里的记录）。 */
   async function workspaceEntityFor(workspace) {
     const registry = workspaceRegistry()
@@ -1019,8 +1042,8 @@ export function apply(ctx, rawConfig) {
       real = workspace
     }
     const entities = registry.list()
-    return entities.find((e) => normPath(e.path) === normPath(real))
-      ?? entities.find((e) => normPath(e.path) === normPath(workspace))
+    return entities.find((e) => normPath(entityMainDir(registry, e)) === normPath(real))
+      ?? entities.find((e) => normPath(entityMainDir(registry, e)) === normPath(workspace))
   }
 
   /** 收集所有已知会话头（持久化快照 + 活跃会话），id -> header。 */
@@ -1389,17 +1412,24 @@ export function apply(ctx, rawConfig) {
       }
     } catch { /* 忽略 */ }
     if (known.size === 0) return
-    // 工作区集合：registry 优先，读不到用 workspace.json 的 tables
+    // 工作区集合：registry 优先，读不到用存储文件的 tables（v2 path / v3 environments）
     const workspaces = new Set()
     try {
-      for (const entity of workspaceRegistry()?.list?.() ?? []) {
-        if (typeof entity?.path === 'string' && path.isAbsolute(entity.path)) workspaces.add(entity.path)
+      const registry = workspaceRegistry()
+      for (const entity of registry?.list?.() ?? []) {
+        const p = entityMainDir(registry, entity)
+        if (typeof p === 'string' && path.isAbsolute(p)) workspaces.add(p)
       }
     } catch { /* 忽略 */ }
     if (workspaces.size === 0) {
       const data = await refreshArchivedIds()
-      for (const ws of Object.values(data?.tables?.workspaces ?? {})) {
-        if (typeof ws?.path === 'string' && path.isAbsolute(ws.path)) workspaces.add(ws.path)
+      const tables = data?.tables ?? {}
+      for (const ws of Object.values(tables?.workspaces ?? {})) {
+        let p = ws?.path
+        if (typeof p !== 'string' && typeof ws?.defaultEnvironmentId === 'string') {
+          p = tables?.environments?.[ws.defaultEnvironmentId]?.resources?.[0]?.path
+        }
+        if (typeof p === 'string' && path.isAbsolute(p)) workspaces.add(p)
       }
     }
     let removed = 0

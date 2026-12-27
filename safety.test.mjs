@@ -61,9 +61,10 @@ function makeCtx(ws, home, services = {}) {
 
 /** 工作区注册服务 mock（workspace.json 的内存版）。 */
 function makeRegistry(pathValue, sessionIds = [], archived = [], pinned = []) {
+  const dirs = new Map([['env-1', pathValue]])
   const entity = {
     id: 'w1',
-    path: pathValue,
+    defaultEnvironmentId: 'env-1',
     title: 'test-ws',
     sessionIds: [...sessionIds],
     async detachSession(id) {
@@ -74,6 +75,10 @@ function makeRegistry(pathValue, sessionIds = [], archived = [], pinned = []) {
   return {
     entities: [entity],
     list: () => [entity],
+    environments: {
+      mainDirectory: (id) => dirs.get(id),
+      setDirectory: (id, path) => { dirs.set(id, path) },
+    },
     archivedSessionIds: [...archived],
     pinnedSessionIds: [...pinned],
     async unarchiveSession(id) {
@@ -519,12 +524,13 @@ test('跨工作区的对话也能按会话 ID 删除（右键菜单场景）', a
   await fs.rm(s.folder, { recursive: true, force: true })
   s.persistence.map.get(s.targetId).header.cwd = ws2
   const ws2Entity = {
-    id: 'w2', path: ws2, title: 'ws2', sessionIds: [s.targetId],
+    id: 'w2', defaultEnvironmentId: 'env-2', title: 'ws2', sessionIds: [s.targetId],
     async detachSession(id) {
       const i = this.sessionIds.indexOf(id)
       if (i >= 0) this.sessionIds.splice(i, 1)
     },
   }
+  s.registry.environments.setDirectory('env-2', ws2)
   s.registry.entities.push(ws2Entity)
   s.registry.list = () => s.registry.entities
   const command = s.registeredCommands.find((c) => c.name === 'delete-session')

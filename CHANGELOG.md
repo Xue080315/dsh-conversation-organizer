@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.0（2026-12）
+
+- **适配 DSH 0.4.0**：工作区存储域升级到 v3 后 `Workspace.path` 已被移除，插件改为通过 `workspaceRegistry.environments.mainDirectory(defaultEnvironmentId)` 读取工作区主目录；读不到注册表时仍可解析旧版存储文件（v2 的 `path` / v3 的 `environments` 表）
+- 客户端关联服务键改用新格式：`remote.commands` → `remote:commands`（点号写法仅在兼容期保留）
+- `engines.dsh` 更新为 `^0.4.0-rc.1`：插件不再兼容 0.3.x（旧版没有环境 API），安装/激活按新版本范围校验
+- 测试的注册表 mock 同步升级为环境模型（`defaultEnvironmentId` + `environments.mainDirectory`），33 个用例全部通过
+- 版本号升至 1.4.0
+
 ## 1.3.0（2026-12）
 
 - 包名更名 `dsh-conversation-organizer` → **`dsh-harbor`（港湾）**：package.json、Web 客户端模块 id、bundle 声明、README 同步更新；GitHub 仓库地址不变

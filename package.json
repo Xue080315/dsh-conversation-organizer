@@ -1,6 +1,6 @@
 {
   "name": "dsh-harbor",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "type": "module",
   "description": "为每个对话自动创建工作区专属文件夹，按功能分类整理对话中新建的文件，并支持彻底删除对话 · Per-conversation workspace folders with automatic functional file organization and full conversation deletion",
   "keywords": [
@@ -16,7 +16,7 @@
   "author": "Xue080315 <qmzzrmdjhwslxsc2n0.5dgrlxskun@outlook.com>",
   "license": "PolyForm-Noncommercial-1.0.0",
   "engines": {
-    "dsh": "^0.3.0-rc.5"
+    "dsh": "^0.4.0-rc.1"
   },
   "repository": {
     "type": "git",

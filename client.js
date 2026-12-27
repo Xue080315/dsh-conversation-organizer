@@ -25,7 +25,7 @@ window.__ModuleLoader__.load({
       'delete.refused': 'Nothing was deleted',
     }
     return {
-      inject: ['contextMenus', 'sessions', 'locale', 'remote', 'remote.commands'],
+      inject: ['contextMenus', 'sessions', 'locale', 'remote', 'remote:commands'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'conversation-organizer: dictionaries')
         const t = ctx.locale.bind(NS)
