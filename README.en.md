@@ -135,6 +135,8 @@ New conversations (or the next turn of existing ones) pick it up immediately; no
 
 Configuration lives in the `config` block of `cordis.patch.yml`; edit it before installing:
 
+> **Want to change config after installing?** Edit the `config` block of `cordis.patch.yml` and reinstall the plugin (for source/link installs, edit the file in the directory — changes take effect immediately, no restart needed).
+
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `rootDir` | `对话` | Root directory for active conversations (relative to the workspace root) |
@@ -151,8 +153,8 @@ This is where the plugin is most careful:
 
 - **Deletion has exactly one door**: `conv_delete` (confirmation-gated) is the only deletion entry point — preview, user confirmation, and audit logging all apply; apart from it the code contains no delete or truncate calls, and files are only ever moved.
 - **Never overwrites**: every move checks that the target does not exist first. Note: Node on Windows implements `rename` via `MoveFileExW(REPLACE_EXISTING)`, which silently replaces an existing target — so the plugin enforces the pre-check on **all platforms**, refusing or suffixing with `(2)` instead.
-- **Auditable moves**: every move appends a line to the conversation folder's append-only `.dsh-moves.jsonl` (time, source, destination, reason).
-- **Auditable deletions**: every deletion appends an entry to `<DSH_HOME>/conversation-organizer/deletions.jsonl` (session id, title, scope, failures) without deleted content.
+- **Auditable moves**: every move appends a line to the conversation folder's `.dsh-moves.jsonl` (time, source, destination, reason); when the log exceeds ~1 MB it is trimmed automatically to keep the latest 4000 entries, so it never grows without bound.
+- **Auditable deletions**: every deletion appends an entry to `<DSH_HOME>/dsh-harbor/deletions.jsonl` (session id, title, scope, failures) without deleted content. (The old `conversation-organizer` data directory is migrated automatically at startup.)
 - **Symlink/junction escape protection**: `conv_rename` resolves real paths; any source or target escaping the workspace through a symlink or directory junction is rejected.
 - **Archive truth**: folder placement always follows DSH's own persisted archive list, re-checked at startup; folders of archived conversations are never wrongly moved back.
 - **Ownership protection**: when several conversations share one workspace, only files explicitly created by this conversation's tools are auto-collected.
@@ -206,7 +208,17 @@ Yes. Set <code>autoCollect</code>/<code>autoOrganize</code> to <code>false</code
 
 <details>
 <summary><b>What are README.md and .dsh-moves.jsonl inside the folder?</b></summary>
-Both are plugin-maintained: README.md holds the category rules and the organization log (please don't edit), and .dsh-moves.jsonl is the append-only move journal. Neither takes part in organization.
+Both are plugin-maintained: README.md holds the category rules and the organization log (please don't edit), and .dsh-moves.jsonl is the move journal (auto-trimmed to the latest entries beyond ~1 MB). Neither takes part in organization.
+</details>
+
+<details>
+<summary><b>After deleting a conversation, why is its sub-agent still in the sidebar?</b></summary>
+Deletion removes the session storage, the folder, and the workspace/archive records, but an already-running sub-agent process lingers until DSH restarts (DSH exposes no public process-disposal API). This does not affect the deletion result; after a restart everything is clean.
+</details>
+
+<details>
+<summary><b>What if a conversation folder is suddenly no longer recognized?</b></summary>
+In rare cases the hidden marker (<code>.dsh-conversation.json</code>) inside the folder is lost (e.g. deleted by antivirus or sync tools), and the plugin treats the folder as an ordinary one, no longer following archive/rename. Your files are safe and stay where they are: move them back under <code>对话/</code>, or ask the plugin author to help restore the marker.
 </details>
 
 ## Development
@@ -218,7 +230,7 @@ cd dsh-conversation-organizer
 
 - No dependencies, no build step: Host-side logic and tools live in `index.js`, the Web context-menu half in `client.js`; `cordis.patch.yml` declares plugin metadata and defaults.
 - Syntax check after edits: `node --check index.js`
-- Regression tests (32 cases covering no-overwrite, case-only renames, symlink escape, archive behavior, startup reconciliation, delete preview/confirm, keep-folder option, opened-conversation deletion with in-memory removal, fallback notification, the session command, cross-workspace deletion, ancestor-session protection, no folder recreation after deletion, orphan-folder sweep, the Web context menu, startup purge): `node --test --test-isolation=none <test-file>`
+- Regression tests (33 cases covering no-overwrite, case-only renames, symlink escape, archive behavior, startup reconciliation, delete preview/confirm, keep-folder option, opened-conversation deletion with in-memory removal, fallback notification, the session command, cross-workspace deletion, ancestor-session protection, no folder recreation after deletion, orphan-folder sweep, the Web context menu, startup purge, data-directory migration, log trimming): `node --test --test-isolation=none safety.test.mjs`
 - Hot reload: `remove_bundle` then `install_bundle` on this directory via plugin_manager.
 
 ## License

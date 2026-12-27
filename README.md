@@ -136,6 +136,8 @@ git clone https://github.com/Xue080315/dsh-conversation-organizer.git
 
 配置在 `cordis.patch.yml` 的 `config` 段，安装前可自行修改：
 
+> **安装后想改配置？** 编辑 `cordis.patch.yml` 的 `config` 段后重新安装本插件即可（源码/链接安装直接改目录里的文件，改动即时生效，不需要重启）。
+
 | 键 | 默认值 | 说明 |
 | --- | --- | --- |
 | `rootDir` | `对话` | 进行中对话的根目录名（相对工作区根） |
@@ -152,8 +154,8 @@ git clone https://github.com/Xue080315/dsh-conversation-organizer.git
 
 - **删除只有一条路**：`conv_delete`（且必须由用户确认）是唯一的删除入口——它受 [删除对话](#-删除对话) 的预览/确认/审计三重约束；除此之外代码中没有任何删除或清空调用，文件只会被移动。
 - **绝不覆盖**：所有移动都经过「目标不存在」预检。特别说明：Node 在 Windows 上的 `rename` 底层是 `MoveFileExW(REPLACE_EXISTING)`，目标存在时会被**静默替换**——插件在**全平台**强制预检，目标已存在则拒绝或自动加 `(2)` 后缀。
-- **移动可回溯**：每次移动向会话文件夹的 `.dsh-moves.jsonl` 追加一条只增不删的日志（时间、原路径、新路径、原因）。
-- **删除可审计**：每次删除向 `<DSH_HOME>/conversation-organizer/deletions.jsonl` 追加一条审计日志（会话 ID、标题、删除范围、失败项），不含被删内容。
+- **移动可回溯**：每次移动向会话文件夹的 `.dsh-moves.jsonl` 追加一条日志（时间、原路径、新路径、原因）；日志超过约 1MB 时自动裁剪保留最近 4000 条，防止无限增长。
+- **删除可审计**：每次删除向 `<DSH_HOME>/dsh-harbor/deletions.jsonl` 追加一条审计日志（会话 ID、标题、删除范围、失败项），不含被删内容（旧版本的 `conversation-organizer` 数据目录会在启动时自动迁移合并）。
 - **符号链接越界防护**：`conv_rename` 会解析真实路径（realpath），源或目标只要经符号链接/目录联接（junction）落到工作区之外，一律拒绝。
 - **归档跟随真实状态**：文件夹位置以 DSH 自身的持久化归档名单为准，启动时自动对账校正，已归档会话的文件夹不会被误搬回活跃区。
 - **归属保护**：多个对话并行共用同一工作区时，只自动收纳**本对话工具明确创建**的文件，避免误收其它对话的文件。
@@ -207,7 +209,17 @@ git clone https://github.com/Xue080315/dsh-conversation-organizer.git
 
 <details>
 <summary><b>README.md 和 .dsh-moves.jsonl 是什么？</b></summary>
-都是插件维护的文件：README.md 记录分类规则和整理记录（请勿修改），.dsh-moves.jsonl 是只增不删的移动日志。两者都不参与整理。
+都是插件维护的文件：README.md 记录分类规则和整理记录（请勿修改），.dsh-moves.jsonl 是移动日志（超过约 1MB 自动裁剪保留最近记录）。两者都不参与整理。
+</details>
+
+<details>
+<summary><b>删除对话后，侧栏里的子代理（Agent）怎么还在？</b></summary>
+删除会清理会话存储、文件夹与登记记录，但已在内存中运行的子代理进程要等 DSH 重启后才会消失（DSH 没有公开的进程销毁接口）。这不影响删除结果，重启后即干净。
+</details>
+
+<details>
+<summary><b>对话文件夹突然不被识别了怎么办？</b></summary>
+极少数情况下文件夹里的隐藏标记（<code>.dsh-conversation.json</code>）丢失（如被杀毒/同步工具误删），插件会把它当作普通文件夹，不再跟随归档与改名。数据不会丢：文件都在原处。把文件手动移回 <code>对话/</code> 下，或联系插件作者协助补标记即可。
 </details>
 
 ## 🧑‍💻 开发
@@ -219,8 +231,8 @@ cd dsh-conversation-organizer
 
 - 源码无依赖、无构建步骤：Host 侧逻辑与工具在 `index.js`，Web 右键菜单在 `client.js`；`cordis.patch.yml` 声明插件元信息与配置。
 - 修改后语法检查：`node --check index.js`
-- 回归测试（32 个用例，覆盖防覆盖/大小写改名/符号链接越界/归档跟随/启动对账/删除预览与确认/保留文件夹选项/已加载对话直接删除并从内存移除/退路通知/会话命令/跨工作区删除/上级会话保护/删除后不重建文件夹/孤儿文件夹清扫/Web 右键菜单/启动清理等）：
-  `node --test --test-isolation=none <测试文件>`
+- 回归测试（33 个用例，覆盖防覆盖/大小写改名/符号链接越界/归档跟随/启动对账/删除预览与确认/保留文件夹选项/已加载对话直接删除并从内存移除/退路通知/会话命令/跨工作区删除/上级会话保护/删除后不重建文件夹/孤儿文件夹清扫/Web 右键菜单/启动清理/数据目录迁移/日志裁剪等）：
+   `node --test --test-isolation=none safety.test.mjs`
 - 热加载：用 plugin_manager 对该目录 `remove_bundle` 再 `install_bundle`。
 
 ## 📄 许可证

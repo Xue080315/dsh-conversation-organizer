@@ -1,5 +1,5 @@
 /**
- * conversation-organizer 数据安全回归测试
+ * dsh-harbor 数据安全回归测试
  * 覆盖：safeRename 防覆盖、移动日志、同文件/大小写改名、符号链接越界拒绝、
  *       归档状态跟随 DSH 名单、启动对账、自动收纳+分类。
  * 运行：node --test 本文件（或 node 本文件）
@@ -430,7 +430,7 @@ test('conv_delete 用户确认后彻底删除：存储 + 文件夹 + 归属/归�
   assert.ok(!s.registry.entities[0].sessionIds.includes(s.targetId), '工作区归属应被移除')
   assert.ok(!s.registry.archivedSessionIds.includes(s.targetId), '归档记录应被移除')
   assert.equal(s.userQuestions.asked.length, 1, '应弹出一次确认提示')
-  const journal = await fs.readFile(path.join(s.home, 'conversation-organizer', 'deletions.jsonl'), 'utf8')
+  const journal = await fs.readFile(path.join(s.home, 'dsh-harbor', 'deletions.jsonl'), 'utf8')
   assert.ok(journal.includes(s.targetId), '应写入删除审计日志')
   assert.ok(journal.includes('delete-conversation'))
 })
@@ -616,10 +616,10 @@ test('启动时清理上次未删净的会话存储（pendingDirs + 隔离区）
   const pendingDir = path.join(home, 'sessions', '--test-ws--', 'session-old-0003')
   await fs.mkdir(pendingDir, { recursive: true })
   await fs.writeFile(path.join(pendingDir, 'session.v4.jsonl.zstd'), 'OLD')
-  const trashDir = path.join(home, 'conversation-organizer', 'trash', '123-old')
+  const trashDir = path.join(home, 'dsh-harbor', 'trash', '123-old')
   await fs.mkdir(trashDir, { recursive: true })
   await fs.writeFile(path.join(trashDir, 'x'), 'X')
-  await fs.writeFile(path.join(home, 'conversation-organizer', 'deletions.jsonl'), JSON.stringify({
+  await fs.writeFile(path.join(home, 'dsh-harbor', 'deletions.jsonl'), JSON.stringify({
     t: Date.now(), action: 'delete-conversation', sessionId: 'session-old-0003', workspace: ws,
     pendingDirs: [{ sessionId: 'session-old-0003', path: pendingDir }],
   }) + '\n')
@@ -628,7 +628,7 @@ test('启动时清理上次未删净的会话存储（pendingDirs + 隔离区）
   await wait(300)
   assert.equal(await exists(pendingDir), false, '待清理的会话存储应被删除')
   assert.equal(await exists(trashDir), false, '隔离区应被清空')
-  const journal = await fs.readFile(path.join(home, 'conversation-organizer', 'deletions.jsonl'), 'utf8')
+  const journal = await fs.readFile(path.join(home, 'dsh-harbor', 'deletions.jsonl'), 'utf8')
   assert.ok(journal.includes('cleanup-deletion'), '应记录清理结果')
 })
 
@@ -648,8 +648,8 @@ test('启动清理不会删除仍被加载的会话存储', async () => {
   const pendingDir = path.join(home, 'sessions', '--test-ws--', liveId)
   await fs.mkdir(pendingDir, { recursive: true })
   await fs.writeFile(path.join(pendingDir, 'session.v4.jsonl.zstd'), 'KEEP')
-  await fs.mkdir(path.join(home, 'conversation-organizer'), { recursive: true })
-  await fs.writeFile(path.join(home, 'conversation-organizer', 'deletions.jsonl'), JSON.stringify({
+  await fs.mkdir(path.join(home, 'dsh-harbor'), { recursive: true })
+  await fs.writeFile(path.join(home, 'dsh-harbor', 'deletions.jsonl'), JSON.stringify({
     t: Date.now(), action: 'delete-conversation', sessionId: liveId, workspace: ws,
     pendingDirs: [{ sessionId: liveId, path: pendingDir }],
   }) + '\n')
@@ -707,17 +707,22 @@ test('插件源码中的删除能力仅限 conv_delete 的会话清理', async (
   const src = await fs.readFile(PLUGIN, 'utf8')
   assert.doesNotMatch(src, /fs\.(unlink|rmdir|truncate|cp)\s*\(/)
   const rmCalls = [...src.matchAll(/fs\.rm\s*\(/g)]
-  assert.equal(rmCalls.length, 5, '删除区应只有 5 处 rm：会话存储、隔离区、重启清理、对话文件夹、孤儿文件夹清扫')
+  assert.equal(rmCalls.length, 6, '删除区应有 5 处 rm（会话存储/隔离区/重启清理/对话文件夹/孤儿清扫）+ 数据目录迁移清理 1 处')
   const sectionStart = src.indexOf('// ---- 删除对话')
   const sectionEnd = src.indexOf('// ---- 工具 ----')
   assert.ok(sectionStart > 0 && sectionEnd > sectionStart, '应能定位删除实现区')
+  const migrateStart = src.indexOf('async function ensureDataDir()')
+  const migrateEnd = src.indexOf('function deletionLogPath()')
+  assert.ok(migrateStart > 0 && migrateEnd > migrateStart, '应能定位数据目录迁移函数')
   for (const m of rmCalls) {
-    assert.ok(m.index > sectionStart && m.index < sectionEnd, 'fs.rm 必须位于删除实现区内')
+    const inDeletion = m.index > sectionStart && m.index < sectionEnd
+    const inMigration = m.index > migrateStart && m.index < migrateEnd
+    assert.ok(inDeletion || inMigration, 'fs.rm 必须位于删除实现区或数据目录迁移内')
   }
   const writeCalls = [...src.matchAll(/fs\.writeFile\s*\(([^)]*)\)/g)].map((m) => m[1])
   assert.ok(writeCalls.length > 0, '应能找到 writeFile 调用以检查其作用对象')
   for (const arg of writeCalls) {
-    assert.match(arg, /MARKER|readmePath|README|\.dsh-moves/, `writeFile 只应作用于插件自有文件：${arg}`)
+    assert.match(arg, /MARKER|readmePath|README|\.dsh-moves|logPath/, `writeFile 只应作用于插件自有文件：${arg}`)
   }
 })
 
@@ -861,6 +866,33 @@ test('Web 客户端：命令通道失败时提示失败原因', async () => {
   assert.equal(notices.length, 1)
   assert.equal(notices[0].success, false)
   assert.match(notices[0].text, /gateway unavailable/)
+})
+
+test('数据目录：旧名 conversation-organizer 自动迁移为 dsh-harbor', async () => {
+  const base = path.join(os.tmpdir(), `dsh-corg-migrate-${process.pid}-${++tmpSeq}`)
+  const ws = path.join(base, 'ws-migrate')
+  const home = path.join(base, 'home-migrate')
+  await fs.mkdir(path.join(home, 'storages'), { recursive: true })
+  await fs.mkdir(ws, { recursive: true })
+  await fs.writeFile(path.join(home, 'storages', 'workspace.json'), JSON.stringify({
+    global: { archivedSessionIds: [] },
+    tables: { workspaces: { w1: { path: ws } } },
+  }))
+  process.env.DSH_HOME = home
+  rootSession.header.cwd = ws
+  // 模拟老版本留下的数据目录（旧名）
+  const oldDir = path.join(home, 'conversation-organizer')
+  await fs.mkdir(oldDir, { recursive: true })
+  await fs.writeFile(path.join(oldDir, 'deletions.jsonl'), JSON.stringify({
+    t: Date.now(), action: 'delete-conversation', sessionId: 'old-session-0001', workspace: ws, pendingDirs: [],
+  }) + '\n')
+  const { ctx } = makeCtx(ws, home)
+  apply(ctx, {})
+  await wait(400)
+  assert.equal(await exists(oldDir), false, '旧数据目录应被迁移（改名）')
+  assert.equal(await exists(path.join(home, 'dsh-harbor', 'deletions.jsonl')), true, '新数据目录应存在且保留审计日志')
+  const journal = await fs.readFile(path.join(home, 'dsh-harbor', 'deletions.jsonl'), 'utf8')
+  assert.ok(journal.includes('old-session-0001'), '迁移后审计日志内容不丢')
 })
 
 // 简易运行器（node 直接执行时也能跑）

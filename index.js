@@ -1,5 +1,5 @@
 /**
- * 对话工作区整理（conversation-organizer）
+ * 对话工作区整理（dsh-harbor）
  *
  * 每个对话自动获得一个工作区专属文件夹：
  *  - 会话开始（agent/created）时按时间戳创建，标题生成后自动改名并通知 Agent；
@@ -151,11 +151,23 @@ async function safeRename(src, dst) {
   await fs.rename(src, dst)
 }
 
-/** 追加一条移动日志到会话文件夹（只增不删，作为可回溯的搬运凭证）。 */
+/** 移动日志上限：超过时裁剪保留最近记录，防止无限增长。 */
+const MOVE_LOG_MAX_BYTES = 1024 * 1024
+const MOVE_LOG_MAX_LINES = 4000
+
+/** 追加一条移动日志到会话文件夹（超过上限自动裁剪，保留最近记录作为搬运凭证）。 */
 async function journalMove(folder, from, to, kind) {
   try {
-    const line = JSON.stringify({ t: Date.now(), from, to, kind }) + '\n'
-    await fs.appendFile(path.join(folder, '.dsh-moves.jsonl'), line)
+    const logPath = path.join(folder, '.dsh-moves.jsonl')
+    await fs.appendFile(logPath, JSON.stringify({ t: Date.now(), from, to, kind }) + '\n')
+    let st
+    try { st = await fs.stat(logPath) } catch { return }
+    if (st.size > MOVE_LOG_MAX_BYTES) {
+      const lines = (await fs.readFile(logPath, 'utf8')).split('\n').filter(Boolean)
+      if (lines.length > MOVE_LOG_MAX_LINES) {
+        await fs.writeFile(logPath, lines.slice(-MOVE_LOG_MAX_LINES).join('\n') + '\n')
+      }
+    }
   } catch { /* 日志失败不影响主流程 */ }
 }
 
@@ -219,9 +231,57 @@ function dshHomePath() {
   return process.env.DSH_HOME ?? path.join(os.homedir(), '.dsh')
 }
 
+/** 插件在 DSH_HOME 下的数据目录名（1.3.0 起为 dsh-harbor，旧版本为 conversation-organizer）。 */
+const DATA_DIR_NAME = 'dsh-harbor'
+const LEGACY_DATA_DIR_NAME = 'conversation-organizer'
+/** 解析结果缓存：按 DSH_HOME 区分（DSH_HOME 变更时重新解析；迁移失败回退旧目录保证日志不丢）。 */
+let dataDirHome = null
+let dataDirResolved = null
+
+/** 当前数据目录（未初始化时按新名兜底）。 */
+function dataDir() {
+  const home = dshHomePath()
+  return (dataDirResolved && dataDirHome === home) ? dataDirResolved : path.join(home, DATA_DIR_NAME)
+}
+
+/** 解析/迁移数据目录：旧目录自动改名为新目录；迁移失败则继续用旧目录。 */
+async function ensureDataDir() {
+  const home = dshHomePath()
+  if (dataDirResolved && dataDirHome === home) return dataDirResolved
+  const newDir = path.join(home, DATA_DIR_NAME)
+  const oldDir = path.join(home, LEGACY_DATA_DIR_NAME)
+  const oldExists = await exists(oldDir)
+  if (!oldExists) {
+    dataDirHome = home
+    dataDirResolved = newDir
+    return dataDirResolved
+  }
+  if (await exists(newDir)) {
+    // 新旧目录并存（极罕见）：把旧审计日志并入新目录，再清理旧目录
+    try {
+      const oldLog = path.join(oldDir, 'deletions.jsonl')
+      const merged = await fs.readFile(oldLog, 'utf8')
+      await fs.appendFile(path.join(newDir, 'deletions.jsonl'), merged)
+      await fs.rm(oldDir, { recursive: true, force: true })
+    } catch { /* 合并失败保留旧目录，不丢数据 */ }
+    dataDirHome = home
+    dataDirResolved = newDir
+    return dataDirResolved
+  }
+  try {
+    await fs.rename(oldDir, newDir)
+    dataDirHome = home
+    dataDirResolved = newDir
+  } catch {
+    dataDirHome = home
+    dataDirResolved = oldDir // 迁移失败继续用旧目录
+  }
+  return dataDirResolved
+}
+
 /** 删除审计日志路径：记录每次删除的元数据（不含被删内容），便于事后追溯。 */
 function deletionLogPath() {
-  return path.join(dshHomePath(), 'conversation-organizer', 'deletions.jsonl')
+  return path.join(dataDir(), 'deletions.jsonl')
 }
 
 /** 路径统一比较用（Windows 大小写不敏感）。 */
@@ -266,7 +326,7 @@ export function apply(ctx, rawConfig) {
 
   const log = (msg) => {
     try {
-      ctx.logger?.warn(`[conversation-organizer] ${msg}`)
+      ctx.logger?.warn(`[dsh-harbor] ${msg}`)
     } catch { /* 忽略 */ }
   }
   const agents = () => ctx.get('agents')
@@ -733,8 +793,10 @@ export function apply(ctx, rawConfig) {
     } catch { /* 无存储文件或不可读时跳过 */ }
   }
   reconcileArchives().catch(() => {})
-  // 清理上次运行未能彻底删除的会话存储（启动时尚未加载会话；隔离区一并清空）
-  cleanupPendingDeletions().catch(() => {})
+  // 数据目录解析/迁移（旧名 conversation-organizer → dsh-harbor），完成后再清理
+  ensureDataDir()
+    .then(() => cleanupPendingDeletions())
+    .catch(() => {})
   // 延迟清扫孤儿文件夹：等 sessionPersistence 就绪后再跑，避免在服务未挂载时误删
   {
     let attempts = 0
@@ -1221,7 +1283,7 @@ export function apply(ctx, rawConfig) {
         if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 120 * (attempt + 1)))
       }
     }
-    const trashDir = path.join(dshHomePath(), 'conversation-organizer', 'trash', `${Date.now()}-${path.basename(dir)}`)
+    const trashDir = path.join(dataDir(), 'trash', `${Date.now()}-${path.basename(dir)}`)
     try {
       await fs.mkdir(path.dirname(trashDir), { recursive: true })
       await fs.rename(dir, trashDir)
@@ -1272,7 +1334,7 @@ export function apply(ctx, rawConfig) {
       }
     }
     // 隔离区里的内容全部属于待删除数据（只由本插件写入）
-    const trashRoot = path.join(dshHomePath(), 'conversation-organizer', 'trash')
+    const trashRoot = path.join(dataDir(), 'trash')
     try {
       for (const entry of await fs.readdir(trashRoot, { withFileTypes: true })) {
         addPending(path.join(trashRoot, entry.name), undefined)
@@ -1759,7 +1821,7 @@ export function apply(ctx, rawConfig) {
 
   const sysPrompt = ctx.get('systemPrompt')
   sysPrompt?.section({
-    name: 'conversation-organizer',
+    name: 'dsh-harbor',
     order: 100,
     text: () => [
       '【对话工作区整理规则】',
