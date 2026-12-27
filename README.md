@@ -2,7 +2,7 @@
 
 <img src="icon.svg" width="72" alt="logo" />
 
-# dsh-conversation-organizer
+# dsh-harbor
 
 **对话工作区整理 · DeepSeek Harness Host 插件**
 
@@ -122,7 +122,7 @@ git clone https://github.com/Xue080315/dsh-conversation-organizer.git
 
 **方式二：插件市场安装**
 
-如果本插件已上架你配置的 DSH 插件市场索引，直接在市场里搜索 `dsh-conversation-organizer` 一键安装。
+如果本插件已上架你配置的 DSH 插件市场索引，直接在市场里搜索 `dsh-harbor` 一键安装。
 
 **方式三：开发模式（链接安装）**
 

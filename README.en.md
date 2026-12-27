@@ -2,7 +2,7 @@
 
 <img src="icon.svg" width="72" alt="logo" />
 
-# dsh-conversation-organizer
+# dsh-harbor
 
 **A DeepSeek Harness host plugin for conversation workspace organization**
 
@@ -121,7 +121,7 @@ Then install from the cloned directory in DSH's plugin manager, or tell the agen
 
 **Option 2 — plugin market**
 
-If this plugin is listed in a plugin-market index you have configured, search for `dsh-conversation-organizer` and install with one click.
+If this plugin is listed in a plugin-market index you have configured, search for `dsh-harbor` and install with one click.
 
 **Option 3 — development mode (linked install)**
 

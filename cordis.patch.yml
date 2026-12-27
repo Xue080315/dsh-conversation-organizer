@@ -1,6 +1,6 @@
 - insert:
     - id: conversation-organizer
-      name: 'dsh-conversation-organizer'
+      name: 'dsh-harbor'
       config:
         rootDir: 对话
         archiveDir: 对话归档

@@ -5,7 +5,7 @@
  * 能不能删、为什么不能删由 Host 统一判定并通过通知返回明确原因。
  */
 window.__ModuleLoader__.load({
-  id: 'dsh-conversation-organizer',
+  id: 'dsh-harbor',
   factory(require) {
     const NS = 'conversation-organizer'
     const zh = {
